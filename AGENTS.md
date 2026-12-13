@@ -6,12 +6,8 @@
 - 删除文件一律用 `trash`，不用 `rm`。
 
 ## 构建环境
-- 本机没有系统 Go，便携版 Go 1.27.5 位于 `/Users/hollis/Documents/Codex/2026-12-12/z/work/go`，模块缓存在同级 `gocache/`。使用前：
-  ```bash
-  W=/Users/hollis/Documents/Codex/2026-12-12/z/work
-  export PATH=$W/go/bin:$PATH GOPATH=$W/gocache/gopath GOCACHE=$W/gocache/build GOMODCACHE=$W/gocache/mod GOTOOLCHAIN=local
-  ```
-  如果以后改用 Homebrew 的 Go，请更新这一节。
+- 本机没有系统 Go，便携版 Go 1.27.5 和模块缓存都在项目内的 `.toolchain/`（已在 .gitignore 中忽略）。使用前在项目根目录执行 `source scripts/env.sh`。
+  如果 `.toolchain/` 丢失：从 https://go.dev/dl/ 下载 go1.27.5.darwin-arm64.tar.gz 解压到 `.toolchain/go`，或者改用 Homebrew 的 Go 并更新这一节。
 - 构建：`make`，产物是 `dist/wiregress.exe`（GUI）和 `dist/wiregress-cli.exe`。首次生成 syso 需要联网（go-winres）。
 - 验收：`go vet ./...`、`GOOS=windows CGO_ENABLED=0 go vet ./...`、`go test -count=1 ./...` 全部通过。
 

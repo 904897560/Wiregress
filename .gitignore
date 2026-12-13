@@ -1,2 +1,5 @@
 dist/
 *.log
+
+# 便携版 Go 工具链和缓存（约 1.4G），不入库
+.toolchain/
