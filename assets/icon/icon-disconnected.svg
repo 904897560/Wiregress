@@ -1,0 +1,18 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="artwork" clip-path="url(#clip0_0_64)">
+<path id="Vector" d="M800 0H224C100.288 0 0 100.288 0 224V800C0 923.712 100.288 1024 224 1024H800C923.712 1024 1024 923.712 1024 800V224C1024 100.288 923.712 0 800 0Z" fill="url(#paint0_linear_0_64)"/>
+<path id="Vector_2" d="M555 295.5C516.995 273.555 473.884 262.002 429.999 262C386.113 261.998 343.001 273.549 304.995 295.49C266.988 317.432 235.427 348.992 213.484 386.997C191.541 425.003 179.989 468.115 179.989 512C179.989 555.885 191.541 598.997 213.484 637.003C235.427 675.008 266.988 706.568 304.995 728.51C343.001 750.451 386.113 762.002 429.999 762C473.884 761.998 516.995 750.445 555 728.5" stroke-width="88" stroke-linecap="round" stroke="white"/>
+<path id="Vector_3" d="M430 512H820" stroke-width="88" stroke-linecap="round" stroke="#94A3B8"/>
+<path id="Vector_4" d="M680 372L820 512L680 652" stroke-width="88" stroke-linecap="round" stroke-linejoin="round" stroke="#94A3B8"/>
+<path id="Vector_5" d="M430 590C473.078 590 508 555.078 508 512C508 468.922 473.078 434 430 434C386.922 434 352 468.922 352 512C352 555.078 386.922 590 430 590Z" fill="#94A3B8"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_64" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+<stop stop-color="#1E40AF"/>
+<stop offset="1" stop-color="#0B1533"/>
+</linearGradient>
+<clipPath id="clip0_0_64">
+<rect width="1024" height="1024" fill="white"/>
+</clipPath>
+</defs>
+</svg>

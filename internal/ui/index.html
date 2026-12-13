@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Wiregress 配置</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; margin: 0; background: #f4f5f7; color: #222; }
+  main { max-width: 880px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 8px 0 16px; }
+  section { background: #fff; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  label { display: block; margin: 8px 0 2px; color: #555; }
+  input[type=text], input[type=number], textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccd; border-radius: 4px; font: 13px Consolas, Menlo, monospace; }
+  textarea { min-height: 150px; }
+  textarea.small { min-height: 70px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 160px; }
+  button { padding: 6px 14px; border: 1px solid #889; border-radius: 4px; background: #fff; cursor: pointer; margin-right: 8px; }
+  button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+  button:disabled { opacity: .5; cursor: default; }
+  .status { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #999; margin-right: 6px; }
+  .dot.on { background: #16a34a; } .dot.wait { background: #d97706; }
+  pre { background: #111; color: #ddd; padding: 8px; border-radius: 4px; max-height: 260px; overflow: auto; font-size: 12px; margin: 0; white-space: pre-wrap; word-break: break-all; }
+  .msg { margin-top: 8px; min-height: 20px; } .msg.err { color: #b91c1c; } .msg.ok { color: #15803d; }
+  .hint { color: #777; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Wiregress 配置</h1>
+
+<section>
+  <h2>运行状态</h2>
+  <div class="status">
+    <div>状态</div><div><span id="dot" class="dot"></span><span id="st-text">-</span></div>
+    <div>最近握手</div><div id="st-hs">-</div>
+    <div>接收 / 发送</div><div id="st-bytes">-</div>
+    <div>当前连接数</div><div id="st-conns">-</div>
+    <div>代理监听</div><div id="st-listen">-</div>
+  </div>
+  <p>
+    <button id="btn-connect" class="primary">连接</button>
+    <button id="btn-disconnect">断开</button>
+  </p>
+</section>
+
+<section>
+  <h2>WireGuard 配置（wg-quick 格式）</h2>
+  <textarea id="wg" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.8.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = vpn.example.com:51820&#10;AllowedIPs = 10.8.0.0/24"></textarea>
+  <p>
+    <input type="file" id="wg-file" accept=".conf,text/plain">
+    <span class="hint">已保存的 PrivateKey / PresharedKey 显示为 &lt;unchanged&gt;，保持不动即沿用原值。</span>
+  </p>
+</section>
+
+<section>
+  <h2>代理</h2>
+  <div class="row">
+    <div><label for="socks-port">SOCKS5 端口</label><input type="number" id="socks-port" min="1" max="65535"></div>
+    <div><label for="http-port">HTTP 代理端口</label><input type="number" id="http-port" min="1" max="65535"></div>
+    <div><label for="user">用户名</label><input type="text" id="user" autocomplete="off"></div>
+    <div><label for="pass">密码</label><input type="text" id="pass" autocomplete="off"></div>
+  </div>
+  <p class="hint">留空则不需要认证；开启认证需同时填写用户名和密码。代理只监听在隧道 IP 上。</p>
+  <p id="noauth-warn" class="msg err" hidden>当前未启用认证，VPN 内任何主机都可以使用此代理</p>
+  <label><input type="checkbox" id="auto"> 启动程序后自动连接</label>
+</section>
+
+<section>
+  <h2>出站访问控制（ACL）</h2>
+  <p class="hint">默认拒绝 loopback、本机地址、link-local、组播。每行一个 CIDR 或 IP。判定顺序：拒绝列表 &gt; 允许列表 &gt; 默认规则。</p>
+  <div class="row">
+    <div><label for="acl-allow">允许（放行默认被拒绝的地址）</label><textarea id="acl-allow" class="small" spellcheck="false"></textarea></div>
+    <div><label for="acl-deny">拒绝</label><textarea id="acl-deny" class="small" spellcheck="false"></textarea></div>
+  </div>
+</section>
+
+<section>
+  <button id="btn-save" class="primary">保存</button>
+  <span class="hint">运行中保存会自动重连。</span>
+  <div id="msg" class="msg"></div>
+</section>
+
+<section>
+  <h2>最近日志</h2>
+  <pre id="logs"></pre>
+</section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+async function api(path, method, body) {
+  const opt = { method: method || "GET", headers: {} };
+  if (method === "POST") {
+    opt.headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body || {});
+  }
+  const r = await fetch("api/" + path, opt);
+  return r.json();
+}
+function say(text, ok) { const m = $("msg"); m.textContent = text; m.className = "msg " + (ok ? "ok" : "err"); }
+function fmt(n) {
+  const u = ["B", "KiB", "MiB", "GiB", "TiB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(2) : n) + " " + u[i];
+}
+function showStatus(st) {
+  $("st-text").textContent = st.text;
+  $("dot").className = "dot" + (st.running ? (st.text === "已连接" ? " on" : " wait") : "");
+  $("st-hs").textContent = st.last_handshake;
+  $("st-bytes").textContent = fmt(st.rx_bytes) + " / " + fmt(st.tx_bytes);
+  $("st-conns").textContent = st.conns;
+  $("st-listen").textContent = (st.listen || []).join("，") || "-";
+  $("btn-connect").disabled = st.running;
+  $("btn-disconnect").disabled = !st.running;
+}
+function showLogs(lines) {
+  const el = $("logs"), atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+  el.textContent = (lines || []).join("\n");
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+function fill(s) {
+  $("wg").value = s.wg_config; $("socks-port").value = s.socks_port; $("http-port").value = s.http_port;
+  $("user").value = s.username; $("pass").value = s.password;
+  $("acl-allow").value = s.acl_allow; $("acl-deny").value = s.acl_deny; $("auto").checked = s.auto_connect;
+  updateAuthWarn();
+}
+function collect() {
+  return {
+    wg_config: $("wg").value, socks_port: parseInt($("socks-port").value, 10) || 0,
+    http_port: parseInt($("http-port").value, 10) || 0, username: $("user").value, password: $("pass").value,
+    acl_allow: $("acl-allow").value, acl_deny: $("acl-deny").value, auto_connect: $("auto").checked,
+  };
+}
+async function poll() {
+  try { const d = await api("status"); showStatus(d.status); showLogs(d.logs); } catch (e) {}
+}
+async function act(fn, okText) {
+  try { const r = await fn(); r.ok ? say(okText, true) : say(r.error, false); }
+  catch (e) { say("请求失败: " + e, false); }
+  poll();
+}
+$("btn-save").onclick = () => act(() => api("save", "POST", collect()), "已保存");
+$("btn-connect").onclick = () => act(() => api("connect", "POST"), "已连接");
+$("btn-disconnect").onclick = () => act(() => api("disconnect", "POST"), "已断开");
+function updateAuthWarn() { $("noauth-warn").hidden = $("user").value !== "" || $("pass").value !== ""; }
+$("user").oninput = updateAuthWarn;
+$("pass").oninput = updateAuthWarn;
+$("wg-file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => { $("wg").value = rd.result; say("已读取 " + f.name + "，点击保存生效", true); };
+  rd.readAsText(f);
+};
+(async () => {
+  const d = await api("state");
+  fill(d.settings); showStatus(d.status); showLogs(d.logs);
+  setInterval(poll, 2000);
+})();
+</script>
+</body>
+</html>

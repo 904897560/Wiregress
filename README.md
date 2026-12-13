@@ -1,0 +1,263 @@
+# Wiregress
+
+<img src="assets/icon/icon-connected-256.png" width="96" alt="Wiregress 图标">
+
+Windows 托盘程序：用**用户态** WireGuard（wireguard-go + netstack）连到中转服务器，在**隧道 IP** 上监听 SOCKS5 和 HTTP 代理。VPN 内其他 client 通过这两个代理，以这台 Windows 的本机网络作为出口访问目标。
+
+- 不装 wintun 驱动，不需要管理员权限，不改系统路由和网卡
+- 无 CGO，可在 macOS/Linux 上交叉编译
+- 代理认证可选，默认关闭（用户名和密码都留空）；需要时在配置页同时填写用户名和密码即可开启
+
+```
+VPN client ──WireGuard──> 中转服务器 ──WireGuard──> [Windows: Wiregress]
+                                                      │ 隧道 IP:1080 (SOCKS5)
+                                                      │ 隧道 IP:8080 (HTTP)
+                                                      └─> Windows 本机网络 ──> 目标站点
+```
+
+## 典型场景：二线工程师远程接入现场管理网
+
+做交付和运维时经常遇到这样的现场：一线工程师的 Windows 笔记本用 Wi-Fi 上互联网，有线网卡接在交付中的管理网上（交换机、防火墙、服务器 IPMI 都在这张网里）。二线工程师在远端，需要访问这张管理网。
+
+```
+二线工程师（macOS/Linux/Windows）
+        │ WireGuard
+        ▼
+   中转服务器（公网）
+        ▲ WireGuard（由现场主动连出）
+        │
+一线 Windows 笔记本 ──Wi-Fi──> 互联网
+   运行 Wiregress
+        │ 有线网卡
+        ▼
+   现场管理网：交换机 / 防火墙 / IPMI
+```
+
+一线工程师打开 Wiregress、点"连接"，二线工程师就能通过 `socks5h://` 或 HTTP 代理，以这台笔记本为出口访问管理网。
+
+### 为什么不用 ToDesk 这类远程桌面
+
+- **键盘不兼容**：二线用 macOS、现场是 Windows 时，按键映射不一致，用着别扭。
+- **只能一个人操作**：同一时间只有一个人能控制这台电脑，多人协作会互相抢鼠标。
+- **对网络要求高**：远程画面需要稳定带宽，现场网络一般就会卡顿，效率也不如在自己电脑上用 CLI。
+- **受现场电脑性能拖累**：现场笔记本配置低时，远程桌面会更卡。
+
+用 Wiregress，二线工程师在自己的电脑上用自己的终端、SSH 客户端和浏览器工作，多人可以同时使用，互不干扰。现场电脑只转发 TCP 流量，负载很低。
+
+### 为什么是"反向隧道 + 正向代理"
+
+- **反向隧道**：现场网络大多没有固定公网 IP。即使有，也要现场网络工程师配置端口映射，往往还要走审批流程。Wiregress 由现场主动连到中转服务器，现场不需要开放任何入站端口。
+- **正向代理**：即使隧道通了，管理网里的设备也没有回到 VPN 网段的路由，也不可能为了一次交付去改现场路由。Wiregress 在现场电脑上做正向代理，设备看到的访问来源是这台笔记本在管理网里的地址，不需要改任何路由。
+- **Web 管理页面同样适用**：防火墙、服务器 IPMI 这类需要浏览器登录的设备，在浏览器或系统里配置代理就能直接打开。
+
+### 其他特点
+
+- **使用标准 WireGuard 协议**：可以直接接入已有的 WireGuard 服务器，不需要部署专用服务端。
+- **免费，开销小**：这是做这个工具的初衷。它相当于把一线电脑所在的网络直接映射给二线团队，提高交付和运维效率。
+
+### 计划中的功能
+
+- **Console over Telnet**：现场把 console 线（USB 转串口）接到这台电脑并打开 Wiregress，程序把串口映射成隧道内的一个 Telnet 端口，二线工程师可以远程用 console 登录交换机。适合设备还没有管理 IP、或者管理网本身出了问题的情况。
+
+### 使用前请确认
+
+把现场电脑接入的网络开放给远端，需要先得到现场网络管理方的同意。建议在配置页的访问控制规则里只放行本次交付涉及的管理网段，或者开启代理认证。交付结束后断开连接或退出程序。
+
+## 构建
+
+需要 Go（本项目用 go 1.27 构建）。
+
+```sh
+# Windows 托盘程序（隐藏控制台）
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+  go build -trimpath -ldflags "-H windowsgui -s -w" -o dist/wiregress.exe ./cmd/wiregress
+
+# 无 GUI 版本（macOS / Linux 测试用）
+CGO_ENABLED=0 go build -o dist/wiregress-cli ./cmd/wiregress-cli
+
+# 检查与测试
+go vet ./...
+go test ./...
+```
+
+## 使用步骤
+
+1. 把 `wiregress.exe` 放到固定位置（开机自启记录的是当前 exe 路径）并双击运行。同一时间只允许一个实例。
+2. 首次运行没有配置，会自动用默认浏览器打开配置页。之后点托盘菜单"打开配置"。配置页只监听 `127.0.0.1` 的随机端口，URL 带随机 token，只对本机浏览器可用。
+3. 在配置页粘贴 wg-quick 配置（或选择 `.conf` 文件），保存。代理认证默认关闭，此时 VPN 内任何主机都可以使用代理（配置页会有醒目提示）。要开启认证，请同时填写用户名和密码；只填一个会保存失败。
+4. 点"连接"（或托盘菜单"连接"）。托盘图标：青色箭头表示隧道已握手，灰色箭头表示未连接或尚未握手。
+5. 托盘菜单还有：状态与最近握手时间、开机自启（写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，不需要管理员权限）、退出。
+
+### 支持的 wg-quick 字段
+
+- `[Interface]`：`PrivateKey`、`Address`（可多个，含 IPv6）、`DNS`、`MTU`（默认 1420）、`ListenPort`
+- `[Peer]`：`PublicKey`、`PresharedKey`、`Endpoint`（域名会在连接前用 Windows 解析）、`AllowedIPs`、`PersistentKeepalive`
+- `PostUp`、`Table` 等 wg-quick 脚本类字段会被忽略（用户态实现不需要）。
+
+### 配置页
+
+| 区域 | 内容 |
+| --- | --- |
+| 运行状态 | 连接状态、最近握手、收发字节、当前连接数、监听地址 |
+| WireGuard 配置 | 粘贴文本或选择文件。已保存的 PrivateKey/PresharedKey 回显为 `<unchanged>`，原样保存即沿用旧值 |
+| 代理 | SOCKS5 端口（默认 1080）、HTTP 端口（默认 8080）、用户名、密码（都留空则不认证） |
+| ACL | 允许、拒绝两个 CIDR 列表 |
+| 最近日志 | 最近 200 行 |
+
+运行中保存配置会自动重连。
+
+### 出站访问控制（ACL）
+
+判定顺序：**拒绝列表 > 允许列表 > 默认规则**。
+
+- 默认规则拒绝：loopback（`127.0.0.0/8`、`::1`）、未指定地址、link-local（`169.254.0.0/16`、`fe80::/10`）、组播、以及 Windows 本机网卡上的地址。
+- "允许"列表用来放行默认被拒绝的地址，例如 `127.0.0.1`。它不是白名单：不在列表里的公网地址照常允许。
+- 要限制到只能访问某些网段，把其余网段写进"拒绝"列表（如 `10.0.0.0/8`、`192.168.0.0/16`）。
+- 域名由 Windows 本机解析，**每个解析结果**都要过 ACL，然后用通过检查的 IP 直接拨号，避免二次解析绕过。`::ffff:127.0.0.1` 这类 IPv4-mapped 地址会先还原再检查。
+
+## 中转服务器侧配置示例
+
+假设中转服务器的 `wg0` 地址为 `10.8.0.1/24`，Windows 上的 Wiregress 是 `10.8.0.2`，另有 client `10.8.0.3`。
+
+`/etc/wireguard/wg0.conf`（中转服务器）：
+
+```ini
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = <服务器私钥>
+
+# Windows 上的 Wiregress
+[Peer]
+PublicKey = <Wiregress 公钥>
+AllowedIPs = 10.8.0.2/32
+
+# 普通 client
+[Peer]
+PublicKey = <client 公钥>
+AllowedIPs = 10.8.0.3/32
+```
+
+Windows 上 Wiregress 导入的配置：
+
+```ini
+[Interface]
+PrivateKey = <Wiregress 私钥>
+Address = 10.8.0.2/32
+# MTU = 1420
+
+[Peer]
+PublicKey = <服务器公钥>
+Endpoint = vpn.example.com:51820
+AllowedIPs = 10.8.0.0/24      # 只需要回包到 VPN 网段
+PersistentKeepalive = 25      # Windows 在 NAT 后面，必须设置，否则服务器无法主动连进来
+```
+
+### 放行与转发
+
+Wiregress 的代理监听在隧道 IP 上，client 到 `10.8.0.2` 的流量是 wg0 内部的 peer 间转发，需要服务器开启转发并放行：
+
+```sh
+sysctl -w net.ipv4.ip_forward=1        # 持久化请写入 /etc/sysctl.d/
+
+# 以 Docker 主机为例：Docker 会把 FORWARD 默认策略改成 DROP，
+# 自定义规则要放在 DOCKER-USER 链里（它在 Docker 自己的规则之前执行，重启后不会被清掉）
+iptables -I DOCKER-USER -i wg0 -o wg0 -j ACCEPT
+# 只放行 client -> Wiregress 的代理端口（更严格，推荐）：
+iptables -I DOCKER-USER -i wg0 -o wg0 -s 10.8.0.3 -d 10.8.0.2 -p tcp -m multiport --dports 1080,8080 -j ACCEPT
+iptables -I DOCKER-USER -i wg0 -o wg0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+```
+
+没有 Docker 的主机，把 `DOCKER-USER` 换成 `FORWARD` 即可。
+
+**MASQUERADE 是可选的。** Wiregress 的代理用的是隧道 IP，回包按目的地址 `10.8.0.x` 走 wg0，client 与 Wiregress 同在 wg0 子网内，不需要 NAT。只有当你还希望 VPN client 经服务器访问外网时，才需要：
+
+```sh
+iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE
+```
+
+如果 client 的 `AllowedIPs` 只写了 `10.8.0.0/24`，client 只会把 VPN 网段的流量送进隧道，代理地址 `10.8.0.2` 正好在内。
+
+## client 使用示例
+
+```sh
+# 域名在 Windows 侧解析，务必用 socks5h（h = 由代理解析域名）
+curl -x socks5h://10.8.0.2:1080 https://example.com/
+
+# HTTP 代理
+curl -x http://10.8.0.2:8080 https://example.com/
+
+# 环境变量
+export ALL_PROXY=socks5h://10.8.0.2:1080
+export https_proxy=http://10.8.0.2:8080
+
+# git、ssh（ProxyCommand）
+git config --global http.proxy socks5h://10.8.0.2:1080
+ssh -o ProxyCommand='nc -X 5 -x 10.8.0.2:1080 %h %p' host
+
+# 开启认证后，在地址前加上 用户名:密码@，例如
+curl -x socks5h://用户名:密码@10.8.0.2:1080 https://example.com/
+# nc 不支持 SOCKS5 认证时改用 ncat --proxy-auth
+```
+
+开启认证后，密码里含 `@ : / %` 等字符时，URL 里需要百分号转义。
+
+注意：只支持 `CONNECT`，**不支持 UDP ASSOCIATE**，所以 DNS-over-UDP、QUIC/HTTP3 无法经 SOCKS5 转发。
+
+## 数据位置
+
+| 文件 | 说明 |
+| --- | --- |
+| `%APPDATA%\Wiregress\config.json` | 配置。WireGuard 配置全文（含私钥、PresharedKey）和代理密码用 Windows DPAPI（`CryptProtectData`，当前用户）加密后写入 |
+| `%APPDATA%\Wiregress\wiregress.log` | 日志。单文件 1 MiB 轮转，保留 3 个历史文件 |
+
+非 Windows 平台（仅用于开发测试）使用 `plain:` 前缀，只是 base64，**不是加密**。DPAPI 密文只能由同一 Windows 用户解开，换机器或换用户后需要重新导入配置。
+
+日志会对代理密码、base64 与 hex 形式的 32 字节密钥做脱敏。
+
+## 命令行版本
+
+```sh
+./wiregress-cli -import wg0.conf              # 首次：导入配置并启动
+./wiregress-cli                               # 之后直接读取已保存的配置
+./wiregress-cli -web                          # 同时启动配置页并打印 URL
+./wiregress-cli -config ./my.json -show-password -log ./wiregress.log
+```
+
+默认配置路径：macOS `~/Library/Application Support/Wiregress/config.json`，Linux `~/.config/Wiregress/config.json`。
+
+## 目录结构
+
+```
+cmd/wiregress       托盘程序入口
+cmd/wiregress-cli   无 GUI 版本
+internal/wgconf     wg-quick 解析、IpcSet 生成、密钥脱敏/还原
+internal/tunnel     wireguard-go + netstack 生命周期与状态
+internal/proxy      公共工具；socks5/、httpproxy/ 两个代理
+internal/acl        出站 ACL 与带检查的 Dialer
+internal/service    把隧道与两个代理组合起来；含端到端集成测试
+internal/config     config.json 读写（加密）
+internal/logx       轮转、脱敏、内存环形缓冲
+internal/platform   DPAPI、开机自启、单实例、打开浏览器（build tag 分平台）
+internal/ui         配置页（HTTP）与托盘（仅 Windows）
+```
+
+## 安全提示
+
+- **默认不认证，对 VPN 内所有主机开放。** 建议配合访问控制规则（ACL 与中转服务器防火墙）或开启认证使用。
+- **代理只应暴露给 VPN 内你信任的 client。** 它能让能连上代理的人（开启认证时为持有密码的人）以这台 Windows 的网络身份访问内网（`10.x`、`192.168.x` 等默认是允许的）。如果这台机器所在内网里有敏感服务，请把这些网段加进 ACL 拒绝列表。
+- 在中转服务器上用防火墙限制哪些 client 能访问 `Wiregress` 的 `1080/8080`（见上文 `iptables` 示例）。
+- 开启认证后，用的是明文 Basic / RFC1929 用户名密码。它们在 WireGuard 隧道里传输，所以链路本身是加密的；不要把这两个端口映射到公网。
+- 程序不会自动生成密码；开启认证时请自己设置足够长的随机密码。程序没有做登录失败限速。
+- 默认拒绝 loopback、本机地址和 link-local，是为了防止 client 借代理访问这台 Windows 上的本地服务（含配置页）。放行 `127.0.0.0/8` 之前请想清楚。
+- 配置页的防护：仅监听 `127.0.0.1`、URL 含 192 位随机 token、校验 `Host`（防 DNS rebinding）、写操作要求 `application/json` 且校验 `Origin`（防 CSRF）。同一台机器上的其他用户仍可能通过进程列表或浏览器历史看到 URL，请在多用户机器上谨慎使用。
+- 私钥通过 DPAPI 绑定到当前 Windows 用户，但同一用户下运行的恶意程序同样可以解密。
+
+## 已知限制
+
+- 只支持 TCP `CONNECT`，没有 UDP ASSOCIATE，也没有 SOCKS5 BIND。
+- Endpoint 域名只在连接时解析一次；服务器 IP 变化后需要断开重连。
+- 一个 WireGuard 配置，一个 `[Interface]`。
+- 托盘只在 Windows 上可用（`wiregress.exe`）；macOS/Linux 请用 `wiregress-cli`。
+- 普通 HTTP 转发只处理 `http://` 绝对 URI，不转发 WebSocket 等 `Upgrade` 请求；需要时请使用 `CONNECT`。
+- 转发连接没有空闲超时：一方半关闭后，另一方可以一直保持。
