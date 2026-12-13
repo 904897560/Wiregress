@@ -32,7 +32,7 @@ VPN client 和 Wiregress 都是**主动连出**到中转服务器，所以现场
 
 ## 下载
 
-在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.1.0，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
+在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.1.1，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
 
 ## 典型场景：二线工程师远程接入现场管理网
 

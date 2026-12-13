@@ -32,7 +32,7 @@ Both the VPN client and Wiregress connect **out** to the relay server, so the si
 
 ## Download
 
-Download `wiregress-<version>-windows-amd64.zip` from [Releases](https://github.com/904897560/Wiregress/releases), unzip it, and run `wiregress.exe`. No installation or administrator rights needed. The current version is 0.1.0. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
+Download `wiregress-<version>-windows-amd64.zip` from [Releases](https://github.com/904897560/Wiregress/releases), unzip it, and run `wiregress.exe`. No installation or administrator rights needed. The current version is 0.1.1. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
 
 ## Typical scenario: a second-line engineer accessing an on-site management network remotely
 

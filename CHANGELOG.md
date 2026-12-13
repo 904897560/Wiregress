@@ -2,14 +2,18 @@
 
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.1.1] - 2026-12-13
+
+首个正式发布版本，取代已撤回的 0.1.0。
 
 ### 变更
 
-- 许可证由 MIT 改为 Apache-2.0，新增 `NOTICE`。已发布的 0.1.0 仍按 MIT 授权。
+- 许可证由 MIT 改为 Apache-2.0，新增 `NOTICE`。
 - README 默认英文，中文版移到 `README-CN.md`；架构图改为时序图。
 
-## [0.1.0] - 2026-12-13
+## [0.1.0] - 2026-12-13 [已撤回]
+
+已从 GitHub Releases 删除，由 0.1.1 取代。
 
 首个版本。Windows 部分（托盘、DPAPI、开机自启、单实例、注册表迁移）目前只经过交叉编译和 `go vet`，还没有在真实 Windows 上运行过，所以版本号从 0.x 开始。
 
