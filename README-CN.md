@@ -283,6 +283,6 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 
 ## 许可证
 
-[MIT](LICENSE)。依赖 wireguard-go（MIT）、gVisor（Apache-2.0）、fyne.io/systray（Apache-2.0）、golang.org/x/*（BSD-3-Clause）。
+[Apache-2.0](LICENSE)。依赖 wireguard-go（MIT）、gVisor（Apache-2.0）、fyne.io/systray（Apache-2.0）、golang.org/x/*（BSD-3-Clause）。
 
 WireGuard 是 Jason A. Donenfeld 的注册商标。本项目与 WireGuard 官方无关，只是实现了兼容的协议客户端。

@@ -283,6 +283,6 @@ internal/ui         Config page (HTTP) and tray (Windows only)
 
 ## License
 
-[MIT](LICENSE). Depends on wireguard-go (MIT), gVisor (Apache-2.0), fyne.io/systray (Apache-2.0) and golang.org/x/* (BSD-3-Clause).
+[Apache-2.0](LICENSE). Depends on wireguard-go (MIT), gVisor (Apache-2.0), fyne.io/systray (Apache-2.0) and golang.org/x/* (BSD-3-Clause).
 
 WireGuard is a registered trademark of Jason A. Donenfeld. This project is not affiliated with the official WireGuard project; it is only a client that implements the compatible protocol.
