@@ -10,12 +10,25 @@ A Windows tray app. It connects to a relay server over **user-space** WireGuard 
 - No CGO, so it can be cross-compiled on macOS/Linux
 - Proxy authentication is optional and off by default (leave username and password empty). To turn it on, fill in both username and password on the config page
 
+```mermaid
+sequenceDiagram
+    participant C as VPN client<br/>(remote engineer)
+    participant R as Relay server<br/>(public IP, WireGuard)
+    participant W as Windows: Wiregress<br/>(on-site laptop)
+    participant T as Target<br/>(on-site network)
+
+    Note over C,W: 1. Both sides dial out to the relay. No inbound port is needed on site.
+    W->>R: WireGuard handshake (outbound UDP)
+    C->>R: WireGuard handshake (outbound UDP)
+
+    Note over C,T: 2. The client uses the proxy on the Wiregress tunnel IP.
+    C->>R: TCP to tunnel IP:1080 (SOCKS5) / :8080 (HTTP)
+    R->>W: forwarded inside the tunnel
+    W->>T: Wiregress dials the target from the Windows local network
+    T-->>C: response returns along the same path
 ```
-VPN client ──WireGuard──> relay server ──WireGuard──> [Windows: Wiregress]
-                                                        │ tunnel IP:1080 (SOCKS5)
-                                                        │ tunnel IP:8080 (HTTP)
-                                                        └─> Windows local network ──> target site
-```
+
+Both the VPN client and Wiregress connect **out** to the relay server, so the site needs no public IP or port forwarding. The client then sends its traffic through the tunnel to the SOCKS5/HTTP proxy that Wiregress runs on its tunnel IP. Wiregress opens the real connection from the Windows machine, so the target sees the laptop's local address and needs no route back to the VPN.
 
 ## Download
 

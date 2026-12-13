@@ -10,12 +10,25 @@ Windows 托盘程序：用**用户态** WireGuard（wireguard-go + netstack）�
 - 无 CGO，可在 macOS/Linux 上交叉编译
 - 代理认证可选，默认关闭（用户名和密码都留空）；需要时在配置页同时填写用户名和密码即可开启
 
+```mermaid
+sequenceDiagram
+    participant C as VPN client<br/>（远端工程师）
+    participant R as 中转服务器<br/>（公网 IP，WireGuard）
+    participant W as Windows: Wiregress<br/>（现场电脑）
+    participant T as 目标<br/>（现场网络）
+
+    Note over C,W: 1. 两端都主动连接中转服务器，现场不需要开放任何入站端口
+    W->>R: WireGuard 握手（主动发起 UDP）
+    C->>R: WireGuard 握手（主动发起 UDP）
+
+    Note over C,T: 2. client 通过隧道使用 Wiregress 隧道 IP 上的代理
+    C->>R: TCP 连接 隧道IP:1080（SOCKS5）/ :8080（HTTP）
+    R->>W: 在隧道内转发
+    W->>T: Wiregress 从 Windows 本机网络发起连接
+    T-->>C: 响应沿原路返回
 ```
-VPN client ──WireGuard──> 中转服务器 ──WireGuard──> [Windows: Wiregress]
-                                                      │ 隧道 IP:1080 (SOCKS5)
-                                                      │ 隧道 IP:8080 (HTTP)
-                                                      └─> Windows 本机网络 ──> 目标站点
-```
+
+VPN client 和 Wiregress 都是**主动连出**到中转服务器，所以现场不需要公网 IP，也不需要做端口映射。连上之后，client 通过隧道访问 Wiregress 监听在隧道 IP 上的 SOCKS5/HTTP 代理，由 Wiregress 从 Windows 本机网络发起真正的连接。目标看到的来源是这台电脑的本地地址，不需要配置回到 VPN 网段的路由。
 
 ## 下载
 
