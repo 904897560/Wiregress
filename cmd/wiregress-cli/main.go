@@ -17,6 +17,7 @@ import (
 	"wiregress/internal/platform"
 	"wiregress/internal/service"
 	"wiregress/internal/ui"
+	"wiregress/internal/version"
 )
 
 func main() {
@@ -48,7 +49,12 @@ func run() error {
 	showPass := flag.Bool("show-password", false, "在终端打印代理密码")
 	logFile := flag.String("log", "", "日志文件路径（默认只输出到 stderr）")
 	duration := flag.Duration("duration", 0, "运行指定时长后退出（0 表示一直运行，用于脚本和测试）")
+	showVersion := flag.Bool("version", false, "打印版本号后退出")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("Wiregress", version.String())
+		return nil
+	}
 
 	if *cfgPath == def {
 		// 默认路径下，从旧版 wgproxy 目录迁移配置（不删除旧目录）。
@@ -108,6 +114,7 @@ func run() error {
 	}
 	defer svc.Stop()
 
+	logger.Printf("Wiregress %s 启动", version.String())
 	fmt.Fprintf(os.Stderr, "配置文件: %s\n", *cfgPath)
 	if set.Password == "" {
 		fmt.Fprintln(os.Stderr, "认证: 关闭")

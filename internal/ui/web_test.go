@@ -13,6 +13,7 @@ import (
 	"wiregress/internal/config"
 	"wiregress/internal/logx"
 	"wiregress/internal/service"
+	"wiregress/internal/version"
 	"wiregress/internal/wgconf"
 )
 
@@ -106,6 +107,29 @@ func TestWebFaviconAndTitle(t *testing.T) {
 	}
 	if code, _ := do(t, "GET", "http://"+w.host+"/wrong/favicon.png", "", "", nil); code != 404 {
 		t.Fatalf("没有 token 不应能取 favicon: %d", code)
+	}
+}
+
+func TestWebStatusIncludesVersion(t *testing.T) {
+	oldV, oldC := version.Version, version.Commit
+	t.Cleanup(func() { version.Version, version.Commit = oldV, oldC })
+	version.Version, version.Commit = "9.9.9", "abc1234"
+
+	w, _ := newTestWeb(t)
+	for _, path := range []string{"api/status", "api/state"} {
+		code, body := do(t, "GET", w.URL()+path, "", "", nil)
+		if code != 200 {
+			t.Fatalf("%s: %d", path, code)
+		}
+		var got struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Version != "9.9.9 (abc1234)" {
+			t.Errorf("%s: version = %q", path, got.Version)
+		}
 	}
 }
 

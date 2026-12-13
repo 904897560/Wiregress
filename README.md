@@ -15,6 +15,10 @@ VPN client ──WireGuard──> 中转服务器 ──WireGuard──> [Window
                                                       └─> Windows 本机网络 ──> 目标站点
 ```
 
+## 下载
+
+在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.1.0，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
+
 ## 典型场景：二线工程师远程接入现场管理网
 
 做交付和运维时经常遇到这样的现场：一线工程师的 Windows 笔记本用 Wi-Fi 上互联网，有线网卡接在交付中的管理网上（交换机、防火墙、服务器 IPMI 都在这张网里）。二线工程师在远端，需要访问这张管理网。
@@ -261,3 +265,9 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 - 托盘只在 Windows 上可用（`wiregress.exe`）；macOS/Linux 请用 `wiregress-cli`。
 - 普通 HTTP 转发只处理 `http://` 绝对 URI，不转发 WebSocket 等 `Upgrade` 请求；需要时请使用 `CONNECT`。
 - 转发连接没有空闲超时：一方半关闭后，另一方可以一直保持。
+
+## 许可证
+
+[MIT](LICENSE)。依赖 wireguard-go（MIT）、gVisor（Apache-2.0）、fyne.io/systray（Apache-2.0）、golang.org/x/*（BSD-3-Clause）。
+
+WireGuard 是 Jason A. Donenfeld 的注册商标。本项目与 WireGuard 官方无关，只是实现了兼容的协议客户端。

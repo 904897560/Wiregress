@@ -33,8 +33,8 @@ func TestTrayIconSelection(t *testing.T) {
 		cs   ConnState
 		want []byte
 	}{
-		{ConnState{}, iconOff},                                // 未启动
-		{ConnState{Running: true}, iconOff},                   // 已启动，等待握手
+		{ConnState{}, iconOff},                              // 未启动
+		{ConnState{Running: true}, iconOff},                 // 已启动，等待握手
 		{ConnState{Running: true, Handshake: true}, iconOn}, // 已握手
 	}
 	for i, c := range cases {

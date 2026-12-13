@@ -10,6 +10,7 @@ import (
 
 	"wiregress/internal/platform"
 	"wiregress/internal/proxy"
+	"wiregress/internal/version"
 )
 
 // RunTray 显示托盘图标并阻塞，直到用户选择“退出”。
@@ -22,8 +23,11 @@ func onReady(app *App, web *Web) {
 	var connected atomic.Bool // 当前托盘图标是否为已连接；refresh 会被多个 goroutine 调用
 	systray.SetIcon(iconOff)
 	systray.SetTitle("Wiregress")
-	systray.SetTooltip("Wiregress")
+	title := "Wiregress " + version.String()
+	systray.SetTooltip(title)
 
+	mVer := systray.AddMenuItem(title, "")
+	mVer.Disable()
 	mState := systray.AddMenuItem("状态：未连接", "")
 	mState.Disable()
 	mHS := systray.AddMenuItem("最近握手：无", "")
@@ -40,7 +44,7 @@ func onReady(app *App, web *Web) {
 		cs := Describe(st, time.Now())
 		mState.SetTitle("状态：" + cs.Text)
 		mHS.SetTitle("最近握手：" + cs.Last)
-		systray.SetTooltip("Wiregress - " + cs.Text)
+		systray.SetTooltip(title + " - " + cs.Text)
 		if connected.Swap(cs.Handshake) != cs.Handshake { // 状态变化时才切换图标
 			systray.SetIcon(trayIcon(cs))
 		}

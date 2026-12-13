@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"wiregress/assets/icon"
+	"wiregress/internal/version"
 	"wiregress/internal/wgconf"
 )
 
@@ -155,7 +156,8 @@ func (w *Web) state(withSettings bool) map[string]any {
 			Running: cs.Running, Text: cs.Text, Handshake: cs.Last,
 			RxBytes: st.RxBytes, TxBytes: st.TxBytes, Conns: st.Conns, Listen: st.Listen,
 		},
-		"logs": w.app.Log.Lines(200),
+		"logs":    w.app.Log.Lines(200),
+		"version": version.String(),
 	}
 	if withSettings {
 		s := w.app.Settings()

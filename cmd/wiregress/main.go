@@ -11,6 +11,7 @@ import (
 	"wiregress/internal/platform"
 	"wiregress/internal/service"
 	"wiregress/internal/ui"
+	"wiregress/internal/version"
 )
 
 func main() {
@@ -67,7 +68,7 @@ func run() error {
 		return err
 	}
 	defer web.Close()
-	logger.Printf("Wiregress 启动，配置页监听 127.0.0.1:%d", web.Port())
+	logger.Printf("Wiregress %s 启动，配置页监听 127.0.0.1:%d", version.String(), web.Port())
 
 	if set.WGConfig == "" {
 		// 首次运行：直接打开配置页，让用户导入配置
