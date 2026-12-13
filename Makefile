@@ -38,9 +38,9 @@ build: syso
 	$(WINENV) $(GO) build -trimpath -ldflags "-H windowsgui -s -w $(VERSION_LDFLAGS)" -o dist/wiregress.exe ./cmd/wiregress
 	$(WINENV) $(GO) build -trimpath -ldflags "-s -w $(VERSION_LDFLAGS)" -o dist/wiregress-cli.exe ./cmd/wiregress-cli
 
-# zip 里只放两个 exe 和 README.md（-FS 同步已有 zip 的内容）；SHA256SUMS 记录 zip 的校验和。
+# zip 里只放两个 exe、README.md（英文）和 README-CN.md（中文）（-FS 同步已有 zip 的内容）；SHA256SUMS 记录 zip 的校验和。
 release: build
-	cd dist && zip -q -j -FS $(RELEASE_ZIP) wiregress.exe wiregress-cli.exe ../README.md
+	cd dist && zip -q -j -FS $(RELEASE_ZIP) wiregress.exe wiregress-cli.exe ../README.md ../README-CN.md
 	cd dist && shasum -a 256 $(RELEASE_ZIP) > SHA256SUMS
 
 test:

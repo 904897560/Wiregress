@@ -1,273 +1,275 @@
 # Wiregress
 
-<img src="assets/icon/icon-connected-256.png" width="96" alt="Wiregress 图标">
+English | [简体中文](README-CN.md)
 
-Windows 托盘程序：用**用户态** WireGuard（wireguard-go + netstack）连到中转服务器，在**隧道 IP** 上监听 SOCKS5 和 HTTP 代理。VPN 内其他 client 通过这两个代理，以这台 Windows 的本机网络作为出口访问目标。
+<img src="assets/icon/icon-connected-256.png" width="96" alt="Wiregress icon">
 
-- 不装 wintun 驱动，不需要管理员权限，不改系统路由和网卡
-- 无 CGO，可在 macOS/Linux 上交叉编译
-- 代理认证可选，默认关闭（用户名和密码都留空）；需要时在配置页同时填写用户名和密码即可开启
+A Windows tray app. It connects to a relay server over **user-space** WireGuard (wireguard-go + netstack) and listens for SOCKS5 and HTTP proxy connections on the **tunnel IP**. Other clients in the VPN use these two proxies to reach targets through this Windows machine's local network.
 
-```
-VPN client ──WireGuard──> 中转服务器 ──WireGuard──> [Windows: Wiregress]
-                                                      │ 隧道 IP:1080 (SOCKS5)
-                                                      │ 隧道 IP:8080 (HTTP)
-                                                      └─> Windows 本机网络 ──> 目标站点
-```
-
-## 下载
-
-在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.1.0，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
-
-## 典型场景：二线工程师远程接入现场管理网
-
-做交付和运维时经常遇到这样的现场：一线工程师的 Windows 笔记本用 Wi-Fi 上互联网，有线网卡接在交付中的管理网上（交换机、防火墙、服务器 IPMI 都在这张网里）。二线工程师在远端，需要访问这张管理网。
+- No wintun driver, no administrator rights, no changes to system routes or network adapters
+- No CGO, so it can be cross-compiled on macOS/Linux
+- Proxy authentication is optional and off by default (leave username and password empty). To turn it on, fill in both username and password on the config page
 
 ```
-二线工程师（macOS/Linux/Windows）
+VPN client ──WireGuard──> relay server ──WireGuard──> [Windows: Wiregress]
+                                                        │ tunnel IP:1080 (SOCKS5)
+                                                        │ tunnel IP:8080 (HTTP)
+                                                        └─> Windows local network ──> target site
+```
+
+## Download
+
+Download `wiregress-<version>-windows-amd64.zip` from [Releases](https://github.com/904897560/Wiregress/releases), unzip it, and run `wiregress.exe`. No installation or administrator rights needed. The current version is 0.1.0. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
+
+## Typical scenario: a second-line engineer accessing an on-site management network remotely
+
+On delivery and operations jobs you often see this setup: the first-line engineer's Windows laptop reaches the internet over Wi-Fi, and its wired NIC is plugged into the management network being delivered (switches, firewalls and server IPMI all sit on this network). The second-line engineer is remote and needs to reach that management network.
+
+```
+Second-line engineer (macOS/Linux/Windows)
         │ WireGuard
         ▼
-   中转服务器（公网）
-        ▲ WireGuard（由现场主动连出）
+   Relay server (public)
+        ▲ WireGuard (initiated outbound from the site)
         │
-一线 Windows 笔记本 ──Wi-Fi──> 互联网
-   运行 Wiregress
-        │ 有线网卡
+First-line Windows laptop ──Wi-Fi──> Internet
+   running Wiregress
+        │ wired NIC
         ▼
-   现场管理网：交换机 / 防火墙 / IPMI
+   On-site management network: switches / firewalls / IPMI
 ```
 
-一线工程师打开 Wiregress、点"连接"，二线工程师就能通过 `socks5h://` 或 HTTP 代理，以这台笔记本为出口访问管理网。
+The first-line engineer opens Wiregress and clicks Connect (连接). The second-line engineer can then use a `socks5h://` or HTTP proxy to reach the management network, with this laptop as the exit.
 
-### 为什么不用 ToDesk 这类远程桌面
+### Why not a remote desktop tool like ToDesk
 
-- **键盘不兼容**：二线用 macOS、现场是 Windows 时，按键映射不一致，用着别扭。
-- **只能一个人操作**：同一时间只有一个人能控制这台电脑，多人协作会互相抢鼠标。
-- **对网络要求高**：远程画面需要稳定带宽，现场网络一般就会卡顿，效率也不如在自己电脑上用 CLI。
-- **受现场电脑性能拖累**：现场笔记本配置低时，远程桌面会更卡。
+- **Keyboard mismatch**: when the second line uses macOS and the site uses Windows, key mappings differ and it is awkward to use.
+- **Only one person at a time**: only one person can control the computer at a time, so several people fight over the mouse.
+- **Demanding on the network**: the remote screen needs stable bandwidth. On-site networks are usually mediocre, so it lags, and it is less efficient than using a CLI on your own computer.
+- **Dragged down by the on-site computer**: if the on-site laptop is low-spec, remote desktop gets even slower.
 
-用 Wiregress，二线工程师在自己的电脑上用自己的终端、SSH 客户端和浏览器工作，多人可以同时使用，互不干扰。现场电脑只转发 TCP 流量，负载很低。
+With Wiregress, the second-line engineer works on their own computer with their own terminal, SSH client and browser. Several people can work at the same time without interfering with each other. The on-site computer only forwards TCP traffic, so its load is low.
 
-### 为什么是"反向隧道 + 正向代理"
+### Why "reverse tunnel + forward proxy"
 
-- **反向隧道**：现场网络大多没有固定公网 IP。即使有，也要现场网络工程师配置端口映射，往往还要走审批流程。Wiregress 由现场主动连到中转服务器，现场不需要开放任何入站端口。
-- **正向代理**：即使隧道通了，管理网里的设备也没有回到 VPN 网段的路由，也不可能为了一次交付去改现场路由。Wiregress 在现场电脑上做正向代理，设备看到的访问来源是这台笔记本在管理网里的地址，不需要改任何路由。
-- **Web 管理页面同样适用**：防火墙、服务器 IPMI 这类需要浏览器登录的设备，在浏览器或系统里配置代理就能直接打开。
+- **Reverse tunnel**: most on-site networks have no fixed public IP. Even if they do, the on-site network engineer has to set up port mapping, which often needs an approval process. Wiregress connects out from the site to the relay server, so the site does not need to open any inbound port.
+- **Forward proxy**: even when the tunnel is up, devices in the management network have no route back to the VPN subnet, and nobody will change the site's routes for a single delivery. Wiregress acts as a forward proxy on the on-site computer. The devices see the request coming from this laptop's address in the management network, so no route changes are needed.
+- **Web management pages work too**: devices that need a browser login, such as firewalls and server IPMI, open directly once a proxy is set in the browser or the system.
 
-### 其他特点
+### Other features
 
-- **使用标准 WireGuard 协议**：可以直接接入已有的 WireGuard 服务器，不需要部署专用服务端。
-- **免费，开销小**：这是做这个工具的初衷。它相当于把一线电脑所在的网络直接映射给二线团队，提高交付和运维效率。
+- **Standard WireGuard protocol**: connects directly to an existing WireGuard server. No dedicated server needs to be deployed.
+- **Free and lightweight**: this was the reason for building the tool. It maps the network the first-line computer sits on straight to the second-line team, which makes delivery and operations more efficient.
 
-### 计划中的功能
+### Planned features
 
-- **Console over Telnet**：现场把 console 线（USB 转串口）接到这台电脑并打开 Wiregress，程序把串口映射成隧道内的一个 Telnet 端口，二线工程师可以远程用 console 登录交换机。适合设备还没有管理 IP、或者管理网本身出了问题的情况。
+- **Console over Telnet**: the on-site engineer plugs a console cable (USB-to-serial) into this computer and opens Wiregress. The program maps the serial port to a Telnet port inside the tunnel, so the second-line engineer can log in to the switch's console remotely. This suits devices that have no management IP yet, or cases where the management network itself is broken.
 
-### 使用前请确认
+### Before you use it
 
-把现场电脑接入的网络开放给远端，需要先得到现场网络管理方的同意。建议在配置页的访问控制规则里只放行本次交付涉及的管理网段，或者开启代理认证。交付结束后断开连接或退出程序。
+Opening the network of the on-site computer to a remote party requires the consent of the on-site network owner. In the config page's access control rules, allow only the management subnets involved in this delivery, or turn on proxy authentication. Disconnect or quit the program when the delivery is done.
 
-## 构建
+## Build
 
-需要 Go（本项目用 go 1.27 构建）。
+Requires Go (this project is built with Go 1.27).
 
 ```sh
-# Windows 托盘程序（隐藏控制台）
+# Windows tray app (hidden console)
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
   go build -trimpath -ldflags "-H windowsgui -s -w" -o dist/wiregress.exe ./cmd/wiregress
 
-# 无 GUI 版本（macOS / Linux 测试用）
+# No-GUI version (for testing on macOS / Linux)
 CGO_ENABLED=0 go build -o dist/wiregress-cli ./cmd/wiregress-cli
 
-# 检查与测试
+# Checks and tests
 go vet ./...
 go test ./...
 ```
 
-## 使用步骤
+## Usage
 
-1. 把 `wiregress.exe` 放到固定位置（开机自启记录的是当前 exe 路径）并双击运行。同一时间只允许一个实例。
-2. 首次运行没有配置，会自动用默认浏览器打开配置页。之后点托盘菜单"打开配置"。配置页只监听 `127.0.0.1` 的随机端口，URL 带随机 token，只对本机浏览器可用。
-3. 在配置页粘贴 wg-quick 配置（或选择 `.conf` 文件），保存。代理认证默认关闭，此时 VPN 内任何主机都可以使用代理（配置页会有醒目提示）。要开启认证，请同时填写用户名和密码；只填一个会保存失败。
-4. 点"连接"（或托盘菜单"连接"）。托盘图标：青色箭头表示隧道已握手，灰色箭头表示未连接或尚未握手。
-5. 托盘菜单还有：状态与最近握手时间、开机自启（写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，不需要管理员权限）、退出。
+1. Put `wiregress.exe` in a fixed location (autostart records the current exe path) and double-click to run it. Only one instance is allowed at a time.
+2. On first run there is no config, so the config page opens automatically in the default browser. Afterwards, click Open config (打开配置) in the tray menu. The config page listens only on a random port on `127.0.0.1`, the URL carries a random token, and it is usable only from a browser on this machine.
+3. On the config page, paste a wg-quick config (or choose a `.conf` file) and save. Proxy authentication is off by default, which means any host in the VPN can use the proxy (the config page shows a prominent warning). To turn authentication on, fill in both username and password. Filling in only one fails to save.
+4. Click Connect (连接) on the config page, or in the tray menu. Tray icon: a cyan arrow means the tunnel has completed a handshake, a gray arrow means not connected or no handshake yet.
+5. The tray menu also has: status and last handshake time, Start at login (开机自启) (writes to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, no administrator rights needed), and Quit (退出).
 
-### 支持的 wg-quick 字段
+### Supported wg-quick fields
 
-- `[Interface]`：`PrivateKey`、`Address`（可多个，含 IPv6）、`DNS`、`MTU`（默认 1420）、`ListenPort`
-- `[Peer]`：`PublicKey`、`PresharedKey`、`Endpoint`（域名会在连接前用 Windows 解析）、`AllowedIPs`、`PersistentKeepalive`
-- `PostUp`、`Table` 等 wg-quick 脚本类字段会被忽略（用户态实现不需要）。
+- `[Interface]`: `PrivateKey`, `Address` (may appear multiple times, IPv6 included), `DNS`, `MTU` (default 1420), `ListenPort`
+- `[Peer]`: `PublicKey`, `PresharedKey`, `Endpoint` (a domain name is resolved by Windows before connecting), `AllowedIPs`, `PersistentKeepalive`
+- Script-type wg-quick fields such as `PostUp` and `Table` are ignored (the user-space implementation does not need them).
 
-### 配置页
+### Config page
 
-| 区域 | 内容 |
+| Section | Content |
 | --- | --- |
-| 运行状态 | 连接状态、最近握手、收发字节、当前连接数、监听地址 |
-| WireGuard 配置 | 粘贴文本或选择文件。已保存的 PrivateKey/PresharedKey 回显为 `<unchanged>`，原样保存即沿用旧值 |
-| 代理 | SOCKS5 端口（默认 1080）、HTTP 端口（默认 8080）、用户名、密码（都留空则不认证） |
-| ACL | 允许、拒绝两个 CIDR 列表 |
-| 最近日志 | 最近 200 行 |
+| Status (运行状态) | Connection state, last handshake, bytes sent/received, current connection count, listen addresses |
+| WireGuard config (WireGuard 配置) | Paste text or choose a file. A saved PrivateKey/PresharedKey is shown as `<unchanged>`; saving it as is keeps the old value |
+| Proxy (代理) | SOCKS5 port (default 1080), HTTP port (default 8080), username, password (leave both empty for no authentication) |
+| ACL (出站访问控制（ACL）) | Two CIDR lists: Allow (允许) and Deny (拒绝) |
+| Recent logs (最近日志) | The last 200 lines |
 
-运行中保存配置会自动重连。
+Saving the config while running reconnects automatically.
 
-### 出站访问控制（ACL）
+### Outbound access control (ACL)
 
-判定顺序：**拒绝列表 > 允许列表 > 默认规则**。
+Evaluation order: **deny list > allow list > default rules**.
 
-- 默认规则拒绝：loopback（`127.0.0.0/8`、`::1`）、未指定地址、link-local（`169.254.0.0/16`、`fe80::/10`）、组播、以及 Windows 本机网卡上的地址。
-- "允许"列表用来放行默认被拒绝的地址，例如 `127.0.0.1`。它不是白名单：不在列表里的公网地址照常允许。
-- 要限制到只能访问某些网段，把其余网段写进"拒绝"列表（如 `10.0.0.0/8`、`192.168.0.0/16`）。
-- 域名由 Windows 本机解析，**每个解析结果**都要过 ACL，然后用通过检查的 IP 直接拨号，避免二次解析绕过。`::ffff:127.0.0.1` 这类 IPv4-mapped 地址会先还原再检查。
+- The default rules deny: loopback (`127.0.0.0/8`, `::1`), the unspecified address, link-local (`169.254.0.0/16`, `fe80::/10`), multicast, and addresses on the Windows machine's own network adapters.
+- The Allow (允许) list is for permitting addresses that are denied by default, such as `127.0.0.1`. It is not an allowlist: public addresses that are not in the list are still allowed as usual.
+- To restrict access to certain subnets only, put all the other subnets in the Deny (拒绝) list (such as `10.0.0.0/8` and `192.168.0.0/16`).
+- Domain names are resolved by the local Windows machine. **Every resolved result** must pass the ACL, and the program then dials the IP that passed the check directly, so a second resolution cannot bypass it. IPv4-mapped addresses such as `::ffff:127.0.0.1` are converted back to IPv4 before the check.
 
-## 中转服务器侧配置示例
+## Relay server configuration example
 
-假设中转服务器的 `wg0` 地址为 `10.8.0.1/24`，Windows 上的 Wiregress 是 `10.8.0.2`，另有 client `10.8.0.3`。
+Assume the relay server's `wg0` address is `10.8.0.1/24`, Wiregress on Windows is `10.8.0.2`, and there is another client at `10.8.0.3`.
 
-`/etc/wireguard/wg0.conf`（中转服务器）：
+`/etc/wireguard/wg0.conf` (relay server):
 
 ```ini
 [Interface]
 Address = 10.8.0.1/24
 ListenPort = 51820
-PrivateKey = <服务器私钥>
+PrivateKey = <server private key>
 
-# Windows 上的 Wiregress
+# Wiregress on Windows
 [Peer]
-PublicKey = <Wiregress 公钥>
+PublicKey = <Wiregress public key>
 AllowedIPs = 10.8.0.2/32
 
-# 普通 client
+# Regular client
 [Peer]
-PublicKey = <client 公钥>
+PublicKey = <client public key>
 AllowedIPs = 10.8.0.3/32
 ```
 
-Windows 上 Wiregress 导入的配置：
+The config imported into Wiregress on Windows:
 
 ```ini
 [Interface]
-PrivateKey = <Wiregress 私钥>
+PrivateKey = <Wiregress private key>
 Address = 10.8.0.2/32
 # MTU = 1420
 
 [Peer]
-PublicKey = <服务器公钥>
+PublicKey = <server public key>
 Endpoint = vpn.example.com:51820
-AllowedIPs = 10.8.0.0/24      # 只需要回包到 VPN 网段
-PersistentKeepalive = 25      # Windows 在 NAT 后面，必须设置，否则服务器无法主动连进来
+AllowedIPs = 10.8.0.0/24      # Only needs to send replies back to the VPN subnet
+PersistentKeepalive = 25      # Windows is behind NAT; this is required, otherwise the server cannot reach in
 ```
 
-### 放行与转发
+### Allowing and forwarding
 
-Wiregress 的代理监听在隧道 IP 上，client 到 `10.8.0.2` 的流量是 wg0 内部的 peer 间转发，需要服务器开启转发并放行：
+Wiregress's proxies listen on the tunnel IP, so traffic from a client to `10.8.0.2` is peer-to-peer forwarding inside wg0. The server must enable forwarding and allow it:
 
 ```sh
-sysctl -w net.ipv4.ip_forward=1        # 持久化请写入 /etc/sysctl.d/
+sysctl -w net.ipv4.ip_forward=1        # To make it persistent, write it under /etc/sysctl.d/
 
-# 以 Docker 主机为例：Docker 会把 FORWARD 默认策略改成 DROP，
-# 自定义规则要放在 DOCKER-USER 链里（它在 Docker 自己的规则之前执行，重启后不会被清掉）
+# Docker host as an example: Docker changes the default FORWARD policy to DROP,
+# so custom rules go in the DOCKER-USER chain (it runs before Docker's own rules and is not wiped on restart)
 iptables -I DOCKER-USER -i wg0 -o wg0 -j ACCEPT
-# 只放行 client -> Wiregress 的代理端口（更严格，推荐）：
+# Allow only client -> Wiregress proxy ports (stricter, recommended):
 iptables -I DOCKER-USER -i wg0 -o wg0 -s 10.8.0.3 -d 10.8.0.2 -p tcp -m multiport --dports 1080,8080 -j ACCEPT
 iptables -I DOCKER-USER -i wg0 -o wg0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ```
 
-没有 Docker 的主机，把 `DOCKER-USER` 换成 `FORWARD` 即可。
+On a host without Docker, replace `DOCKER-USER` with `FORWARD`.
 
-**MASQUERADE 是可选的。** Wiregress 的代理用的是隧道 IP，回包按目的地址 `10.8.0.x` 走 wg0，client 与 Wiregress 同在 wg0 子网内，不需要 NAT。只有当你还希望 VPN client 经服务器访问外网时，才需要：
+**MASQUERADE is optional.** Wiregress's proxies use the tunnel IP, replies go out wg0 by destination address `10.8.0.x`, and the client and Wiregress are in the same wg0 subnet, so no NAT is needed. You need it only if you also want VPN clients to reach the internet through the server:
 
 ```sh
 iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE
 ```
 
-如果 client 的 `AllowedIPs` 只写了 `10.8.0.0/24`，client 只会把 VPN 网段的流量送进隧道，代理地址 `10.8.0.2` 正好在内。
+If the client's `AllowedIPs` is only `10.8.0.0/24`, the client sends only VPN-subnet traffic into the tunnel, and the proxy address `10.8.0.2` is inside it.
 
-## client 使用示例
+## Client usage examples
 
 ```sh
-# 域名在 Windows 侧解析，务必用 socks5h（h = 由代理解析域名）
+# Domain names are resolved on the Windows side, so be sure to use socks5h (h = the proxy resolves domain names)
 curl -x socks5h://10.8.0.2:1080 https://example.com/
 
-# HTTP 代理
+# HTTP proxy
 curl -x http://10.8.0.2:8080 https://example.com/
 
-# 环境变量
+# Environment variables
 export ALL_PROXY=socks5h://10.8.0.2:1080
 export https_proxy=http://10.8.0.2:8080
 
-# git、ssh（ProxyCommand）
+# git, ssh (ProxyCommand)
 git config --global http.proxy socks5h://10.8.0.2:1080
 ssh -o ProxyCommand='nc -X 5 -x 10.8.0.2:1080 %h %p' host
 
-# 开启认证后，在地址前加上 用户名:密码@，例如
-curl -x socks5h://用户名:密码@10.8.0.2:1080 https://example.com/
-# nc 不支持 SOCKS5 认证时改用 ncat --proxy-auth
+# With authentication on, put username:password@ before the address, for example
+curl -x socks5h://username:password@10.8.0.2:1080 https://example.com/
+# If nc does not support SOCKS5 authentication, use ncat --proxy-auth instead
 ```
 
-开启认证后，密码里含 `@ : / %` 等字符时，URL 里需要百分号转义。
+With authentication on, if the password contains characters such as `@ : / %`, percent-encode them in the URL.
 
-注意：只支持 `CONNECT`，**不支持 UDP ASSOCIATE**，所以 DNS-over-UDP、QUIC/HTTP3 无法经 SOCKS5 转发。
+Note: only `CONNECT` is supported, **not UDP ASSOCIATE**, so DNS-over-UDP and QUIC/HTTP3 cannot be forwarded through SOCKS5.
 
-## 数据位置
+## Data locations
 
-| 文件 | 说明 |
+| File | Description |
 | --- | --- |
-| `%APPDATA%\Wiregress\config.json` | 配置。WireGuard 配置全文（含私钥、PresharedKey）和代理密码用 Windows DPAPI（`CryptProtectData`，当前用户）加密后写入 |
-| `%APPDATA%\Wiregress\wiregress.log` | 日志。单文件 1 MiB 轮转，保留 3 个历史文件 |
+| `%APPDATA%\Wiregress\config.json` | Config. The full WireGuard config (including the private key and PresharedKey) and the proxy password are encrypted with Windows DPAPI (`CryptProtectData`, current user) before being written |
+| `%APPDATA%\Wiregress\wiregress.log` | Log. Rotated at 1 MiB per file, with 3 old files kept |
 
-非 Windows 平台（仅用于开发测试）使用 `plain:` 前缀，只是 base64，**不是加密**。DPAPI 密文只能由同一 Windows 用户解开，换机器或换用户后需要重新导入配置。
+On non-Windows platforms (for development testing only), values use a `plain:` prefix and are only base64, **not encrypted**. DPAPI ciphertext can only be decrypted by the same Windows user, so after changing machine or user you must import the config again.
 
-日志会对代理密码、base64 与 hex 形式的 32 字节密钥做脱敏。
+The log redacts the proxy password and 32-byte keys in base64 and hex form.
 
-## 命令行版本
+## Command-line version
 
 ```sh
-./wiregress-cli -import wg0.conf              # 首次：导入配置并启动
-./wiregress-cli                               # 之后直接读取已保存的配置
-./wiregress-cli -web                          # 同时启动配置页并打印 URL
+./wiregress-cli -import wg0.conf              # First time: import the config and start
+./wiregress-cli                               # Afterwards, reads the saved config directly
+./wiregress-cli -web                          # Also starts the config page and prints its URL
 ./wiregress-cli -config ./my.json -show-password -log ./wiregress.log
 ```
 
-默认配置路径：macOS `~/Library/Application Support/Wiregress/config.json`，Linux `~/.config/Wiregress/config.json`。
+Default config paths: macOS `~/Library/Application Support/Wiregress/config.json`, Linux `~/.config/Wiregress/config.json`.
 
-## 目录结构
+## Directory layout
 
 ```
-cmd/wiregress       托盘程序入口
-cmd/wiregress-cli   无 GUI 版本
-internal/wgconf     wg-quick 解析、IpcSet 生成、密钥脱敏/还原
-internal/tunnel     wireguard-go + netstack 生命周期与状态
-internal/proxy      公共工具；socks5/、httpproxy/ 两个代理
-internal/acl        出站 ACL 与带检查的 Dialer
-internal/service    把隧道与两个代理组合起来；含端到端集成测试
-internal/config     config.json 读写（加密）
-internal/logx       轮转、脱敏、内存环形缓冲
-internal/platform   DPAPI、开机自启、单实例、打开浏览器（build tag 分平台）
-internal/ui         配置页（HTTP）与托盘（仅 Windows）
+cmd/wiregress       Tray app entry point
+cmd/wiregress-cli   No-GUI version
+internal/wgconf     wg-quick parsing, IpcSet generation, key redaction/restoration
+internal/tunnel     wireguard-go + netstack lifecycle and state
+internal/proxy      Shared helpers; the two proxies in socks5/ and httpproxy/
+internal/acl        Outbound ACL and a Dialer that applies the checks
+internal/service    Combines the tunnel with the two proxies; includes end-to-end integration tests
+internal/config     config.json read/write (encrypted)
+internal/logx       Rotation, redaction, in-memory ring buffer
+internal/platform   DPAPI, autostart, single instance, open browser (split by platform with build tags)
+internal/ui         Config page (HTTP) and tray (Windows only)
 ```
 
-## 安全提示
+## Security notes
 
-- **默认不认证，对 VPN 内所有主机开放。** 建议配合访问控制规则（ACL 与中转服务器防火墙）或开启认证使用。
-- **代理只应暴露给 VPN 内你信任的 client。** 它能让能连上代理的人（开启认证时为持有密码的人）以这台 Windows 的网络身份访问内网（`10.x`、`192.168.x` 等默认是允许的）。如果这台机器所在内网里有敏感服务，请把这些网段加进 ACL 拒绝列表。
-- 在中转服务器上用防火墙限制哪些 client 能访问 `Wiregress` 的 `1080/8080`（见上文 `iptables` 示例）。
-- 开启认证后，用的是明文 Basic / RFC1929 用户名密码。它们在 WireGuard 隧道里传输，所以链路本身是加密的；不要把这两个端口映射到公网。
-- 程序不会自动生成密码；开启认证时请自己设置足够长的随机密码。程序没有做登录失败限速。
-- 默认拒绝 loopback、本机地址和 link-local，是为了防止 client 借代理访问这台 Windows 上的本地服务（含配置页）。放行 `127.0.0.0/8` 之前请想清楚。
-- 配置页的防护：仅监听 `127.0.0.1`、URL 含 192 位随机 token、校验 `Host`（防 DNS rebinding）、写操作要求 `application/json` 且校验 `Origin`（防 CSRF）。同一台机器上的其他用户仍可能通过进程列表或浏览器历史看到 URL，请在多用户机器上谨慎使用。
-- 私钥通过 DPAPI 绑定到当前 Windows 用户，但同一用户下运行的恶意程序同样可以解密。
+- **No authentication by default, open to every host in the VPN.** Use it together with access control rules (the ACL and the relay server's firewall), or turn on authentication.
+- **Expose the proxy only to clients in the VPN that you trust.** Anyone who can connect to the proxy (or anyone holding the password when authentication is on) can reach the internal network with this Windows machine's network identity (`10.x`, `192.168.x` and so on are allowed by default). If the network this machine sits on has sensitive services, add those subnets to the ACL Deny (拒绝) list.
+- On the relay server, use the firewall to limit which clients can reach `Wiregress` on `1080/8080` (see the `iptables` examples above).
+- With authentication on, it uses plaintext Basic / RFC1929 username and password. They travel inside the WireGuard tunnel, so the link itself is encrypted. Do not map these two ports to the public internet.
+- The program does not generate passwords automatically. When you turn on authentication, set a sufficiently long random password yourself. The program does not rate-limit failed logins.
+- Loopback, local addresses and link-local are denied by default to stop clients from using the proxy to reach local services on this Windows machine (including the config page). Think carefully before allowing `127.0.0.0/8`.
+- Protections of the config page: it listens only on `127.0.0.1`, the URL contains a 192-bit random token, `Host` is checked (against DNS rebinding), and write operations require `application/json` and check `Origin` (against CSRF). Other users on the same machine may still see the URL through the process list or browser history, so be careful on multi-user machines.
+- The private key is bound to the current Windows user through DPAPI, but a malicious program running as the same user can decrypt it as well.
 
-## 已知限制
+## Known limitations
 
-- 只支持 TCP `CONNECT`，没有 UDP ASSOCIATE，也没有 SOCKS5 BIND。
-- Endpoint 域名只在连接时解析一次；服务器 IP 变化后需要断开重连。
-- 一个 WireGuard 配置，一个 `[Interface]`。
-- 托盘只在 Windows 上可用（`wiregress.exe`）；macOS/Linux 请用 `wiregress-cli`。
-- 普通 HTTP 转发只处理 `http://` 绝对 URI，不转发 WebSocket 等 `Upgrade` 请求；需要时请使用 `CONNECT`。
-- 转发连接没有空闲超时：一方半关闭后，另一方可以一直保持。
+- Only TCP `CONNECT` is supported. There is no UDP ASSOCIATE and no SOCKS5 BIND.
+- The Endpoint domain name is resolved only once, at connect time. After the server IP changes, disconnect and reconnect.
+- One WireGuard config, one `[Interface]`.
+- The tray is available only on Windows (`wiregress.exe`); on macOS/Linux use `wiregress-cli`.
+- Plain HTTP forwarding handles only `http://` absolute URIs and does not forward `Upgrade` requests such as WebSocket. Use `CONNECT` when you need that.
+- Forwarded connections have no idle timeout: after one side half-closes, the other side can stay open indefinitely.
 
-## 许可证
+## License
 
-[MIT](LICENSE)。依赖 wireguard-go（MIT）、gVisor（Apache-2.0）、fyne.io/systray（Apache-2.0）、golang.org/x/*（BSD-3-Clause）。
+[MIT](LICENSE). Depends on wireguard-go (MIT), gVisor (Apache-2.0), fyne.io/systray (Apache-2.0) and golang.org/x/* (BSD-3-Clause).
 
-WireGuard 是 Jason A. Donenfeld 的注册商标。本项目与 WireGuard 官方无关，只是实现了兼容的协议客户端。
+WireGuard is a registered trademark of Jason A. Donenfeld. This project is not affiliated with the official WireGuard project; it is only a client that implements the compatible protocol.
