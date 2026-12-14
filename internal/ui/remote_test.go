@@ -337,7 +337,7 @@ func TestRemotePSKChangeInvalidatesSessions(t *testing.T) {
 	// 保存的 PSK 集合不变（只改端口）：会话保留
 	s := e.app.Settings()
 	s.SocksPort = 1090
-	if err := e.app.Save(&s); err != nil {
+	if _, err := e.app.Save(&s); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := a.get("/api/status"); code != 200 {
@@ -347,7 +347,7 @@ func TestRemotePSKChangeInvalidatesSessions(t *testing.T) {
 	// 通过远程接口保存、PSK 集合变化：全部会话失效
 	s = e.app.Settings()
 	s.WGConfig = wgWithPSKs(3, 7)
-	if err := e.app.Save(&s); err != nil {
+	if _, err := e.app.Save(&s); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := a.get("/api/status"); code != 401 {
@@ -431,7 +431,7 @@ func TestRemoteStateDoesNotEchoSecrets(t *testing.T) {
 	e := newRemoteEnv(t, wgWithPSKs(3))
 	s := e.app.Settings()
 	s.Username, s.Password = "bob", "proxy-secret-pw"
-	if err := e.app.Save(&s); err != nil {
+	if _, err := e.app.Save(&s); err != nil {
 		t.Fatal(err)
 	}
 	c := e.client()

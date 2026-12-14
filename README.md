@@ -123,7 +123,7 @@ go test ./...
 | ACL (出站访问控制（ACL）) | Two CIDR lists: Allow (允许) and Deny (拒绝) |
 | Recent logs (最近日志) | The last 200 lines |
 
-Saving the config while running reconnects automatically.
+When you save while running, only a change to the WireGuard config reconnects. Everything else takes effect without reconnecting: changing the proxy ports, the ACL or the proxy authentication affects only new connections, and established connections stay up (after a port change the old port stops accepting new connections). Changing one Console mapping disconnects only that mapping's sessions. Changing the remote admin port or switch rebuilds only the remote admin listener. If a new port cannot be opened, the old settings stay in effect and the error is shown. Known limitation: one save cannot move a port onto an old port that the same save is releasing (for example swapping the SOCKS and HTTP ports); save in two steps.
 
 ### Outbound access control (ACL)
 
@@ -152,7 +152,7 @@ In the Console mappings (Console 映射) section of the config page, click Add m
 | Parity (校验) | none / odd / even / mark / space, default none |
 | Stop bits (停止位) | 1 / 1.5 / 2, default 1 |
 
-The same COM port (case-insensitive) cannot appear twice. Saving while connected reconnects, and the status area shows, for each mapping, the listen address, whether the COM port is open, the number of clients online, bytes in each direction and the last error.
+The same COM port (case-insensitive) cannot appear twice. Saving while connected disconnects only the sessions of mappings that changed (clients see "映射配置已修改，连接已断开", meaning the mapping was changed and the connection closed); unchanged mappings keep their sessions. The status area shows, for each mapping, the listen address, whether the COM port is open, the number of clients online, bytes in each direction and the last error.
 
 ### Usage
 
@@ -190,7 +190,8 @@ Once connected, Wiregress also serves the same config page on the tunnel IP, so 
 - Session: a random cookie (`HttpOnly; SameSite=Strict`), valid for 12 hours of inactivity. Saving a config that changes the set of PresharedKeys signs everyone out. There is a Log out (退出登录) button.
 - Rate limit: 5 failed logins from one remote IP within 1 minute lock that IP out for 5 minutes (HTTP 429, even with the right key). Login, failure, lockout, logout and every state-changing request are logged with the remote address, never with the key or request body.
 - Request checks: `Host` must equal the address the request arrived on, and `POST` needs `Content-Type: application/json` and a same-origin `Origin`.
-- Disconnecting, or saving a changed WireGuard config, can cut your own access, and only someone on site can bring it back. The page shows a permanent warning and asks for confirmation. After a save that reconnects, the page shows "正在重连…" (reconnecting) and polls every 2 seconds for up to 60 seconds.
+- Disconnecting, or saving a changed WireGuard config, can cut your own access, and only someone on site can bring it back. The page shows a permanent warning and asks for confirmation. Only a WireGuard config change reconnects and shows the reconnect confirmation. After a save that reconnects, the page shows "正在重连…" (reconnecting) and polls every 2 seconds for up to 60 seconds. Changing the proxy, ACL or authentication does not reconnect and does not affect established connections.
+- Changing the remote admin port or turning remote admin off asks for confirmation first ("the current remote page will become unreachable"; after turning it off, only someone on site can restore it). After a successful port change the page shows a link to the new address.
 
 ## Relay server configuration example
 

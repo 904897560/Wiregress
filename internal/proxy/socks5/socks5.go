@@ -54,6 +54,21 @@ type Server struct {
 	mu     sync.Mutex
 	closed bool
 	ls     []net.Listener
+
+	cmu sync.RWMutex // 保护 Username/Password 的运行时替换
+}
+
+// SetCredentials 原地替换用户名和密码，只影响之后的握手。
+func (s *Server) SetCredentials(user, pass string) {
+	s.cmu.Lock()
+	s.Username, s.Password = user, pass
+	s.cmu.Unlock()
+}
+
+func (s *Server) credentials() (user, pass string) {
+	s.cmu.RLock()
+	defer s.cmu.RUnlock()
+	return s.Username, s.Password
 }
 
 // Serve 在 l 上接受连接，直到 l 被关闭。
@@ -154,8 +169,9 @@ func (s *Server) negotiate(c net.Conn) error {
 		return err
 	}
 	// 只要配置了用户名或密码任一项就要求认证（偏向安全；Validate 已保证两者同时填写或同时留空）。
+	wantUser, wantPass := s.credentials()
 	want := byte(methodNoAuth)
-	if s.Username != "" || s.Password != "" {
+	if wantUser != "" || wantPass != "" {
 		want = methodUserPass
 	}
 	ok := false
@@ -194,7 +210,7 @@ func (s *Server) negotiate(c net.Conn) error {
 	if err != nil {
 		return err
 	}
-	if !proxy.CheckCredentials(s.Username, s.Password, string(user), string(pass)) {
+	if !proxy.CheckCredentials(wantUser, wantPass, string(user), string(pass)) {
 		_, _ = c.Write([]byte{0x01, 0x01})
 		return errors.New("用户名或密码错误")
 	}

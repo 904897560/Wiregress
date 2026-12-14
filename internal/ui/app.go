@@ -105,26 +105,31 @@ func (a *App) Disconnect() {
 	a.Svc.Stop()
 }
 
-// Save 校验并保存设置；如果当前正在运行，则用新设置重启。
-func (a *App) Save(s *config.Settings) error {
+// Save 校验并保存设置；如果当前正在运行，则热应用新设置。
+// 只有 WireGuard 配置变化才会重连（reconnected=true）。
+// 配置先写盘；应用失败时返回的错误以“已保存，但应用失败”开头，此时配置已保存。
+func (a *App) Save(s *config.Settings) (reconnected bool, err error) {
 	if err := s.Validate(); err != nil {
-		return err
+		return false, err
 	}
 	a.busy.Lock()
 	defer a.busy.Unlock()
 	if err := s.Save(a.CfgPath); err != nil {
-		return err
+		return false, err
 	}
 	a.mu.Lock()
 	a.set = s
 	a.refreshSecrets()
 	a.mu.Unlock()
 	proxy.Logf(a.Logger, "配置已保存")
-	if a.Svc.Running() {
-		a.Svc.Stop()
-		return a.connectLocked()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	reconnected, err = a.Svc.Apply(ctx, s)
+	if err != nil {
+		proxy.Logf(a.Logger, "应用配置失败: %v", err)
+		return reconnected, fmt.Errorf("已保存，但应用失败: %w", err)
 	}
-	return nil
+	return reconnected, nil
 }
 
 // ConnState 描述连接状态，供托盘和配置页显示。

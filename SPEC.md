@@ -38,6 +38,8 @@ VPN 内其他 client 通过代理，以 Windows 本机网络作为出口访问�
     - 限速：按远端 IP，一分钟内失败 5 次后锁定 5 分钟，锁定期间 `api/login` 返回 429（密码正确也一样），成功登录清零失败计数。
     - 日志记录登录成功、失败、锁定、登出和每个修改类 POST 的远端地址与接口名，不记录 PSK 和请求体。`api/state` 有 `remote` 字段；远程模式下密钥和代理密码显示为 `<unchanged>`。本机配置页仍是 127.0.0.1 + token，不需要登录。
     - 页面（本机和远程共用 `index.html`）：远程模式有登录界面、常驻警告横幅、退出登录按钮，断开或修改 WireGuard 配置前 `confirm`，保存触发重连时显示"正在重连…"并每 2 秒轮询 `api/status`（最多 60 秒）；本机页面有"远程管理"区块和 sidecar 状态显示。
+    - 保存时按需热更新（`Service.Apply`，`App.Save` 返回 `(reconnected, err)`，`api/save` 响应带 `reconnected`）：运行中保存时 WGConfig（去 BOM、统一换行、去首尾空白后比较）变化才 Stop+Start 重连；否则按组件更新。ACL（`acl.Dialer.SetACL`，atomic）和代理认证（`SetCredentials`，读写锁）原地替换，只影响新连接；SOCKS/HTTP 端口变化只重建对应监听器，已建立的连接继续；Console 映射以全部字段为键，完全相同的保留 Hub 和会话，TCP 端口相同而其他字段变化的保留监听器、换新 Hub 并断开旧会话，被删除、停用或改了 TCP 端口的关闭监听器和 Hub，被断开的会话收到 `\r\nWiregress: 映射配置已修改，连接已断开\r\n`；远程管理端口或开关变化时在新端口用新的 http.Server 监听，旧服务器在提交后 Shutdown（远程会话由 ui 保存，不受影响）。顺序：先打开所有新监听器，全部成功后才关闭旧监听器并切换（netstack 不允许在仍有连接的端口上重新绑定，所以不能先关后开）；任何新监听器失败时关闭本次新开的，恢复 ACL 和认证，返回错误，已应用设置不变。新端口是本次保存正在释放的旧端口时拒绝（提示分两次保存）。Apply、Start、Stop 互斥，Status 看不到半更新状态。日志记录每项变化（"已热更新: SOCKS 端口 1080→1081、ACL、…"），不含密码。配置先写盘，Apply 失败时错误为"已保存，但应用失败: …"。
+    - 页面：`reconnected=false` 时提示"已保存，已应用（未重连）"且不轮询重连；`reconnected=true` 沿用原逻辑。远程页面只在 WireGuard 配置有改动时弹出重连确认；修改远程管理端口或关闭远程管理前 `confirm`，端口修改成功后显示新地址链接。
 16. 不做：UDP ASSOCIATE、IPv6 隧道地址可选支持、RFC2217、串口流控、远程管理的 TLS
 
 ## 代码结构建议

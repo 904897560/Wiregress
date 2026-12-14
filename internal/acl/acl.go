@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -154,9 +155,22 @@ func (a *ACL) Check(ip netip.Addr) error {
 // Dialer 在拨号前做 ACL 检查。域名由本机解析，所有解析结果都要过 ACL，
 // 然后只用通过检查的 IP 字面量拨号，避免二次解析（DNS rebinding）。
 type Dialer struct {
+	// ACL 是初始规则；调用过 SetACL 之后以 SetACL 设置的为准。
 	ACL      *ACL
 	Dialer   *net.Dialer
 	Resolver *net.Resolver
+
+	cur atomic.Pointer[ACL]
+}
+
+// SetACL 原地替换规则，只影响之后的拨号，可与 DialContext 并发调用。
+func (d *Dialer) SetACL(a *ACL) { d.cur.Store(a) }
+
+func (d *Dialer) acl() *ACL {
+	if a := d.cur.Load(); a != nil {
+		return a
+	}
+	return d.ACL
 }
 
 // DialContext 实现 proxy.Dialer。
@@ -188,10 +202,11 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 		candidates = ips
 	}
 
+	rules := d.acl() // 整个拨号过程使用同一份规则
 	var allowed []netip.Addr
 	var denyErr error
 	for _, ip := range candidates {
-		if err := d.ACL.Check(ip); err != nil {
+		if err := rules.Check(ip); err != nil {
 			if denyErr == nil {
 				denyErr = err
 			}

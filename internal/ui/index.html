@@ -133,7 +133,7 @@
 
 <section>
   <button id="btn-save" class="primary">保存</button>
-  <span class="hint">运行中保存会自动重连。</span>
+  <span class="hint">运行中保存：只有修改 WireGuard 配置才会重连，其他修改会直接生效。</span>
   <div id="msg" class="msg"></div>
 </section>
 
@@ -150,7 +150,7 @@ const $ = id => document.getElementById(id);
 
 let remote = false;      // 远程管理页面（经隧道访问，需要登录）
 let loadedWG = "";       // 最近一次载入的 WireGuard 配置文本，用来判断保存时是否有改动
-let loadedRemote = "";   // 最近一次载入的远程管理设置
+let loadedRaOn = false, loadedRaPort = 0;  // 最近一次载入的远程管理设置
 let pollTimer = null, reconnecting = false;
 
 class Unauthorized extends Error {}
@@ -299,10 +299,9 @@ function fill(s) {
   $("consoles").textContent = "";
   for (const m of s.consoles || []) addConsoleRow(m);
   $("ra-enable").checked = !!s.remote_admin; $("ra-port").value = s.remote_admin_port;
-  loadedWG = s.wg_config; loadedRemote = remoteSettingsKey();
+  loadedWG = s.wg_config; loadedRaOn = !!s.remote_admin; loadedRaPort = s.remote_admin_port;
   updateAuthWarn(); updatePskHint();
 }
-function remoteSettingsKey() { return $("ra-enable").checked + ":" + $("ra-port").value; }
 // 只要有任何一行 PresharedKey = 值（包括 <unchanged>），就认为配置里有 PSK。
 function updatePskHint() { $("ra-nopsk").hidden = /^\s*presharedkey\s*=\s*\S/im.test($("wg").value); }
 $("wg").oninput = updatePskHint;
@@ -348,10 +347,50 @@ async function reconnectWait() {
     say("60 秒内无法恢复连接。可能已失去远程访问，请联系现场处理。", false);
   } finally { reconnecting = false; }
 }
-$("btn-save").onclick = () => {
-  if (remote && ($("wg").value !== loadedWG || remoteSettingsKey() !== loadedRemote) &&
-      !confirm("修改 WireGuard 配置或远程管理设置后，保存会重新连接，可能失去远程访问，只能请现场恢复。确定保存吗？")) return;
-  act(() => api("save", "POST", collect()), "已保存");
+function sayLink(text, url) {
+  const m = $("msg");
+  m.textContent = text + " ";
+  const a = document.createElement("a");
+  a.href = url; a.textContent = url;
+  m.appendChild(a);
+  m.className = "msg ok";
+}
+// 远程页面：关闭远程管理或修改端口后，当前页面所在的地址不再可用，需要用新地址访问。
+function newAdminUrl(port) { return location.protocol + "//" + location.hostname + ":" + port + "/"; }
+$("btn-save").onclick = async () => {
+  const raOn = $("ra-enable").checked, raPort = parseInt($("ra-port").value, 10) || 0;
+  const raOff = remote && loadedRaOn && !raOn;
+  const raMoved = remote && loadedRaOn && raOn && raPort !== loadedRaPort;
+  if (remote) {
+    // 只有 WireGuard 配置有改动才会重连。
+    if ($("wg").value !== loadedWG &&
+        !confirm("修改 WireGuard 配置后，保存会重新连接，可能失去远程访问，只能请现场恢复。确定保存吗？")) return;
+    if (raOff && !confirm("保存后当前远程页面将无法访问，关闭远程管理后只能请现场恢复。确定保存吗？")) return;
+    if (raMoved && !confirm("保存后当前远程页面将无法访问，需要用新地址访问。确定保存吗？")) return;
+  }
+  let r;
+  try { r = await api("save", "POST", collect()); }
+  catch (e) {
+    if (e instanceof Unauthorized) { showLogin(); return; }
+    if (remote) { reconnectWait(); return; }
+    say("请求失败: " + e, false); poll(); return;
+  }
+  if (!r.ok) { say(r.error, false); poll(); return; }
+  if (r.reconnected) {
+    // 隧道已重建：保持原有逻辑，轮询等待恢复。
+    if (remote) { reconnectWait(); return; }
+    say("已保存，已重新连接", true);
+  } else if (raOff) {
+    say("已保存，已应用（未重连）。远程管理已关闭，当前页面不再可用。", true);
+    return;
+  } else if (raMoved) {
+    sayLink("已保存，已应用（未重连）。请用新地址访问:", newAdminUrl(raPort));
+    return;
+  } else {
+    say("已保存，已应用（未重连）", true);
+  }
+  loadedWG = $("wg").value; loadedRaOn = raOn; loadedRaPort = raPort;
+  poll();
 };
 $("btn-connect").onclick = () => act(() => api("connect", "POST"), "已连接");
 $("btn-disconnect").onclick = () => {

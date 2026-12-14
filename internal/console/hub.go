@@ -83,6 +83,10 @@ func (h *Hub) Serve(l net.Listener) error {
 	}
 }
 
+// ServeConn 在新的 goroutine 里处理一个已接受的连接，供自行管理监听器的调用者使用。
+// Hub 已关闭时连接会被直接关闭。
+func (h *Hub) ServeConn(conn net.Conn) { go h.handle(conn) }
+
 // Status 返回状态快照。
 func (h *Hub) Status() Status {
 	h.mu.Lock()
@@ -109,6 +113,25 @@ func (h *Hub) Close() {
 	}
 	for c := range h.clients {
 		h.dropLocked(c, false)
+	}
+}
+
+// Shutdown 与 Close 类似，但先向每个连接发送 msg（发完再断开），用于映射配置被修改时。
+func (h *Hub) Shutdown(msg string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	if h.port != nil {
+		_ = h.port.Close()
+		h.port = nil
+	}
+	b := []byte(msg)
+	for c := range h.clients {
+		select {
+		case c.q <- b:
+		default:
+		}
+		h.dropLocked(c, true)
 	}
 }
 

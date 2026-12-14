@@ -142,10 +142,17 @@ func TestRemoteAdminOverTunnel(t *testing.T) {
 		t.Fatalf("state: %s", body)
 	}
 
-	// 修改 ACL 并保存：运行中保存会重建隧道，这次请求的连接可能被断开，之后读回确认已生效。
+	// 修改 ACL 并保存：热更新，不重建隧道，响应能正常返回且 reconnected=false。
+	tunBefore := svc.Tunnel()
 	st.Settings.ACLAllow = "127.0.0.1\n192.0.2.0/24"
 	b, _ := json.Marshal(st.Settings)
-	_, _, _ = call("POST", "/api/save", string(b))
+	scode, sbody, serr := call("POST", "/api/save", string(b))
+	if serr != nil || scode != 200 || !strings.Contains(sbody, `"reconnected":false`) {
+		t.Fatalf("save: %d %s %v", scode, sbody, serr)
+	}
+	if svc.Tunnel() != tunBefore {
+		t.Fatal("只改 ACL 不应重建隧道")
+	}
 	deadline = time.Now().Add(30 * time.Second)
 	for {
 		code, body, err := call("GET", "/api/state", "")

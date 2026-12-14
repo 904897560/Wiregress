@@ -281,7 +281,12 @@ func (w *Web) handleSave(rw http.ResponseWriter, r *http.Request) {
 		m.Port = strings.TrimSpace(m.Port)
 		s.Consoles = append(s.Consoles, m)
 	}
-	w.result(rw, w.app.Save(&s))
+	reconnected, err := w.app.Save(&s)
+	if err != nil {
+		writeJSON(rw, 400, map[string]any{"ok": false, "error": err.Error(), "reconnected": reconnected})
+		return
+	}
+	writeJSON(rw, 200, map[string]any{"ok": true, "reconnected": reconnected})
 }
 
 // handleSerialPorts 返回系统串口列表。列举失败时仍返回 200，带 error 字段和空列表。

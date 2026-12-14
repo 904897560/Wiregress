@@ -26,6 +26,21 @@ type Server struct {
 	once sync.Once
 	srv  *http.Server
 	tr   *http.Transport
+
+	cmu sync.RWMutex // 保护 Username/Password 的运行时替换
+}
+
+// SetCredentials 原地替换用户名和密码，只影响之后的请求。
+func (s *Server) SetCredentials(user, pass string) {
+	s.cmu.Lock()
+	s.Username, s.Password = user, pass
+	s.cmu.Unlock()
+}
+
+func (s *Server) credentials() (user, pass string) {
+	s.cmu.RLock()
+	defer s.cmu.RUnlock()
+	return s.Username, s.Password
 }
 
 // Serve 在 l 上提供服务，直到 Close。
@@ -70,7 +85,8 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) authorized(r *http.Request) bool {
-	if s.Username == "" && s.Password == "" {
+	wantUser, wantPass := s.credentials()
+	if wantUser == "" && wantPass == "" {
 		return true // 未启用认证
 	}
 	h := r.Header.Get("Proxy-Authorization")
@@ -86,7 +102,7 @@ func (s *Server) authorized(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	return proxy.CheckCredentials(s.Username, s.Password, user, pass)
+	return proxy.CheckCredentials(wantUser, wantPass, user, pass)
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
