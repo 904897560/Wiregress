@@ -74,9 +74,7 @@ VPN client 和 Wiregress 都是**主动连出**到中转服务器，所以现场
 - **使用标准 WireGuard 协议**：可以直接接入已有的 WireGuard 服务器，不需要部署专用服务端。
 - **免费，开销小**：这是做这个工具的初衷。它相当于把一线电脑所在的网络直接映射给二线团队，提高交付和运维效率。
 
-### 计划中的功能
-
-- **Console over Telnet**：现场把 console 线（USB 转串口）接到这台电脑并打开 Wiregress，程序把串口映射成隧道内的一个 Telnet 端口，二线工程师可以远程用 console 登录交换机。适合设备还没有管理 IP、或者管理网本身出了问题的情况。
+- **Console over Telnet**：现场把 console 线（USB 转串口）接到这台电脑并打开 Wiregress，程序把串口映射成隧道内的一个 Telnet 端口，二线工程师可以用普通 `telnet`、SecureCRT 或 PuTTY 远程登录交换机的 console。适合设备还没有管理 IP、或者管理网本身出了问题的情况。详见 [Console over Telnet](#console-over-telnet)。
 
 ### 使用前请确认
 
@@ -120,6 +118,7 @@ go test ./...
 | 运行状态 | 连接状态、最近握手、收发字节、当前连接数、监听地址 |
 | WireGuard 配置 | 粘贴文本或选择文件。已保存的 PrivateKey/PresharedKey 回显为 `<unchanged>`，原样保存即沿用旧值 |
 | 代理 | SOCKS5 端口（默认 1080）、HTTP 端口（默认 8080）、用户名、密码（都留空则不认证） |
+| Console 映射 | 每个映射一行：启用开关、COM 口、TCP 端口、波特率、数据位、校验、停止位。详见 [Console over Telnet](#console-over-telnet) |
 | ACL | 允许、拒绝两个 CIDR 列表 |
 | 最近日志 | 最近 200 行 |
 
@@ -133,6 +132,42 @@ go test ./...
 - "允许"列表用来放行默认被拒绝的地址，例如 `127.0.0.1`。它不是白名单：不在列表里的公网地址照常允许。
 - 要限制到只能访问某些网段，把其余网段写进"拒绝"列表（如 `10.0.0.0/8`、`192.168.0.0/16`）。
 - 域名由 Windows 本机解析，**每个解析结果**都要过 ACL，然后用通过检查的 IP 直接拨号，避免二次解析绕过。`::ffff:127.0.0.1` 这类 IPv4-mapped 地址会先还原再检查。
+
+## Console over Telnet
+
+Wiregress 可以把 Windows 上的 COM 口映射成隧道 IP 上的 TCP 端口，协议是基础 Telnet 协商。远端工程师用普通 `telnet`、SecureCRT 或 PuTTY 就能登录现场设备的 console。
+
+### 配置
+
+在配置页的 "Console 映射" 区块点 "添加映射"，填写：
+
+| 字段 | 说明 |
+| --- | --- |
+| 启用 | 只有启用的映射才会监听。未启用的行会保留，但仍会校验 |
+| COM 口 | 从本机 COM 口列表选择（USB 设备显示友好名称），也可以手填未列出的端口。"刷新" 按钮重新列出 |
+| TCP 端口 | 在隧道 IP 上监听的端口。新增的行取 2001 起未被占用的最小值。不能和 SOCKS5、HTTP 端口以及其他映射重复 |
+| 波特率 | 默认 9600，任意不超过 4000000 的正整数，下拉里有常用值 |
+| 数据位 | 5–8，默认 8 |
+| 校验 | none / odd / even / mark / space，默认 none |
+| 停止位 | 1 / 1.5 / 2，默认 1 |
+
+同一个 COM 口（不区分大小写）不能出现两次。连接状态下保存会自动重连。状态区为每个映射显示监听地址、COM 口是否打开、在线人数、收发字节和最近错误。
+
+### 使用
+
+第一个客户端连接时打开 COM 口，最后一个断开后关闭。
+
+```sh
+# Windows 上的 Wiregress 是 10.8.0.4，COM3 映射到 TCP 端口 2001
+telnet 10.8.0.4 2001
+```
+
+连接后服务端先发 Telnet 协商，回放最近 4 KiB 的串口输出，再显示一行提示，例如 `Wiregress: COM3 9600 8N1，当前 2 人在线`。
+
+- **多人共享同一个会话。** 串口输出会发给所有连接，所有连接的输入都会写进串口，所以多人同时输入时内容会互相穿插、互相干扰。
+- **发送 break**：在 `telnet` 中按 `Ctrl+]` 进入 `telnet>` 提示符，输入 `send brk`。Wiregress 会在串口上发送 250 ms 的 break。
+- 接收太慢的连接会被断开，不影响其他人。串口出错（例如 USB 转串口被拔出）时，所有连接都会收到提示并被断开，之后的新连接会重新尝试打开。打不开串口时，客户端会收到错误提示并被断开。
+- **Console 端口没有认证**，也不受出站 ACL 约束，VPN 内任何主机都可以连接。请用中转服务器的防火墙限制访问。
 
 ## 中转服务器侧配置示例
 
@@ -254,7 +289,8 @@ internal/wgconf     wg-quick 解析、IpcSet 生成、密钥脱敏/还原
 internal/tunnel     wireguard-go + netstack 生命周期与状态
 internal/proxy      公共工具；socks5/、httpproxy/ 两个代理
 internal/acl        出站 ACL 与带检查的 Dialer
-internal/service    把隧道与两个代理组合起来；含端到端集成测试
+internal/console    COM 口到 Telnet 的映射（Telnet 协商、共享会话、串口枚举）
+internal/service    把隧道与代理、Console 映射组合起来；含端到端集成测试
 internal/config     config.json 读写（加密）
 internal/logx       轮转、脱敏、内存环形缓冲
 internal/platform   DPAPI、开机自启、单实例、打开浏览器（build tag 分平台）
@@ -264,6 +300,7 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 ## 安全提示
 
 - **默认不认证，对 VPN 内所有主机开放。** 建议配合访问控制规则（ACL 与中转服务器防火墙）或开启认证使用。
+- **Console 端口同样没有认证。** VPN 内能连上映射 TCP 端口的人都可以向设备的 console 输入内容，ACL 对它们不生效。只映射需要的 COM 口，并用中转服务器的防火墙限制访问。
 - **代理只应暴露给 VPN 内你信任的 client。** 它能让能连上代理的人（开启认证时为持有密码的人）以这台 Windows 的网络身份访问内网（`10.x`、`192.168.x` 等默认是允许的）。如果这台机器所在内网里有敏感服务，请把这些网段加进 ACL 拒绝列表。
 - 在中转服务器上用防火墙限制哪些 client 能访问 `Wiregress` 的 `1080/8080`（见上文 `iptables` 示例）。
 - 开启认证后，用的是明文 Basic / RFC1929 用户名密码。它们在 WireGuard 隧道里传输，所以链路本身是加密的；不要把这两个端口映射到公网。
@@ -280,9 +317,11 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 - 托盘只在 Windows 上可用（`wiregress.exe`）；macOS/Linux 请用 `wiregress-cli`。
 - 普通 HTTP 转发只处理 `http://` 绝对 URI，不转发 WebSocket 等 `Upgrade` 请求；需要时请使用 `CONNECT`。
 - 转发连接没有空闲超时：一方半关闭后，另一方可以一直保持。
+- Console over Telnet：不支持流控（RTS/CTS、XON/XOFF），不支持 RFC2217，远端不能修改串口参数。多人同时连接时共享同一会话，输入会互相干扰。
+- 实际串口目前只用假串口测试过，尚未在真实 Windows 和真实硬件上验证。
 
 ## 许可证
 
-[Apache-2.0](LICENSE)。依赖 wireguard-go（MIT）、gVisor（Apache-2.0）、fyne.io/systray（Apache-2.0）、golang.org/x/*（BSD-3-Clause）。
+[Apache-2.0](LICENSE)。依赖 wireguard-go（MIT）、gVisor（Apache-2.0）、fyne.io/systray（Apache-2.0）、go.bug.st/serial（BSD-3-Clause）、golang.org/x/*（BSD-3-Clause）。
 
 WireGuard 是 Jason A. Donenfeld 的注册商标。本项目与 WireGuard 官方无关，只是实现了兼容的协议客户端。

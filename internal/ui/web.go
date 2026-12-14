@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"wiregress/assets/icon"
+	"wiregress/internal/config"
+	"wiregress/internal/console"
+	"wiregress/internal/service"
 	"wiregress/internal/version"
 	"wiregress/internal/wgconf"
 )
@@ -115,6 +118,8 @@ func (w *Web) route(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, 200, w.state(true))
 	case sub == "api/status" && r.Method == http.MethodGet:
 		writeJSON(rw, 200, w.state(false))
+	case sub == "api/serial-ports" && r.Method == http.MethodGet:
+		w.handleSerialPorts(rw)
 	case sub == "api/save" && r.Method == http.MethodPost:
 		w.handleSave(rw, r)
 	case sub == "api/connect" && r.Method == http.MethodPost:
@@ -136,16 +141,40 @@ type settingsDTO struct {
 	ACLAllow    string `json:"acl_allow"`
 	ACLDeny     string `json:"acl_deny"`
 	AutoConnect bool   `json:"auto_connect"`
+
+	Consoles []config.ConsoleMapping `json:"consoles"`
+}
+
+type consoleStatusDTO struct {
+	Listen    []string `json:"listen"`
+	Port      string   `json:"port"`
+	Open      bool     `json:"open"`
+	Clients   int      `json:"clients"`
+	RxBytes   uint64   `json:"rx_bytes"` // 串口 -> 网络
+	TxBytes   uint64   `json:"tx_bytes"` // 网络 -> 串口
+	LastError string   `json:"last_error"`
 }
 
 type statusDTO struct {
-	Running   bool     `json:"running"`
-	Text      string   `json:"text"`
-	Handshake string   `json:"last_handshake"`
-	RxBytes   uint64   `json:"rx_bytes"`
-	TxBytes   uint64   `json:"tx_bytes"`
-	Conns     int      `json:"conns"`
-	Listen    []string `json:"listen"`
+	Running   bool               `json:"running"`
+	Text      string             `json:"text"`
+	Handshake string             `json:"last_handshake"`
+	RxBytes   uint64             `json:"rx_bytes"`
+	TxBytes   uint64             `json:"tx_bytes"`
+	Conns     int                `json:"conns"`
+	Listen    []string           `json:"listen"`
+	Consoles  []consoleStatusDTO `json:"consoles"`
+}
+
+func consoleStatuses(st service.Status) []consoleStatusDTO {
+	out := make([]consoleStatusDTO, 0, len(st.Consoles))
+	for _, c := range st.Consoles {
+		out = append(out, consoleStatusDTO{
+			Listen: append([]string{}, c.Listen...), Port: c.Port, Open: c.Open, Clients: c.Clients,
+			RxBytes: c.RxBytes, TxBytes: c.TxBytes, LastError: c.LastError,
+		})
+	}
+	return out
 }
 
 func (w *Web) state(withSettings bool) map[string]any {
@@ -155,12 +184,17 @@ func (w *Web) state(withSettings bool) map[string]any {
 		"status": statusDTO{
 			Running: cs.Running, Text: cs.Text, Handshake: cs.Last,
 			RxBytes: st.RxBytes, TxBytes: st.TxBytes, Conns: st.Conns, Listen: st.Listen,
+			Consoles: consoleStatuses(st),
 		},
 		"logs":    w.app.Log.Lines(200),
 		"version": version.String(),
 	}
 	if withSettings {
 		s := w.app.Settings()
+		consoles := s.Consoles
+		if consoles == nil {
+			consoles = []config.ConsoleMapping{}
+		}
 		out["settings"] = settingsDTO{
 			WGConfig:    wgconf.MaskSecrets(s.WGConfig),
 			SocksPort:   s.SocksPort,
@@ -170,6 +204,7 @@ func (w *Web) state(withSettings bool) map[string]any {
 			ACLAllow:    strings.Join(s.ACLAllow, "\n"),
 			ACLDeny:     strings.Join(s.ACLDeny, "\n"),
 			AutoConnect: s.AutoConnect,
+			Consoles:    consoles,
 		}
 	}
 	return out
@@ -198,7 +233,26 @@ func (w *Web) handleSave(rw http.ResponseWriter, r *http.Request) {
 	s.Username, s.Password = strings.TrimSpace(d.Username), d.Password
 	s.ACLAllow, s.ACLDeny = splitLines(d.ACLAllow), splitLines(d.ACLDeny)
 	s.AutoConnect = d.AutoConnect
+	s.Consoles = make([]config.ConsoleMapping, 0, len(d.Consoles))
+	for _, m := range d.Consoles {
+		m.Port = strings.TrimSpace(m.Port)
+		s.Consoles = append(s.Consoles, m)
+	}
 	w.result(rw, w.app.Save(&s))
+}
+
+// handleSerialPorts 返回系统串口列表。列举失败时仍返回 200，带 error 字段和空列表。
+func (w *Web) handleSerialPorts(rw http.ResponseWriter) {
+	ports, err := w.app.SerialPorts()
+	if ports == nil {
+		ports = []console.PortInfo{}
+	}
+	out := map[string]any{"ports": ports}
+	if err != nil {
+		out["ports"] = []console.PortInfo{}
+		out["error"] = err.Error()
+	}
+	writeJSON(rw, 200, out)
 }
 
 func (w *Web) result(rw http.ResponseWriter, err error) {

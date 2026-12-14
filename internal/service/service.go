@@ -13,6 +13,7 @@ import (
 
 	"wiregress/internal/acl"
 	"wiregress/internal/config"
+	"wiregress/internal/console"
 	"wiregress/internal/proxy"
 	"wiregress/internal/proxy/httpproxy"
 	"wiregress/internal/proxy/socks5"
@@ -28,12 +29,17 @@ type Status struct {
 	TxBytes       uint64
 	Conns         int
 	Listen        []string // 如 "10.8.0.2:1080 (SOCKS5)"
+	Consoles      []console.Status
 }
 
 // Service 管理一次连接的完整生命周期。
 type Service struct {
 	// Resolver 用于解析 Endpoint 域名，nil 表示系统解析器（测试可替换）。
 	Resolver wgconf.Resolver
+	// SerialOpener 打开串口，nil 表示真实实现（测试可替换）。
+	SerialOpener console.Opener
+	// SerialLister 列出系统串口，nil 表示真实实现（测试可替换）。
+	SerialLister console.Lister
 
 	log   proxy.Logger
 	conns proxy.Counter
@@ -42,8 +48,17 @@ type Service struct {
 	tun    *tunnel.Tunnel
 	socks  *socks5.Server
 	httpd  *httpproxy.Server
+	hubs   []*console.Hub
 	listen []string
 	ls     []net.Listener
+}
+
+// ListSerialPorts 列出系统串口，使用注入的 SerialLister（没有则用真实实现）。
+func (s *Service) ListSerialPorts() ([]console.PortInfo, error) {
+	if s.SerialLister != nil {
+		return s.SerialLister()
+	}
+	return console.ListPorts()
 }
 
 // New 创建 Service。log 可为 nil。
@@ -86,9 +101,13 @@ func (s *Service) Start(ctx context.Context, set *config.Settings) error {
 
 	var ls []net.Listener
 	var desc []string
+	var hubs []*console.Hub
 	fail := func(err error) error {
 		for _, l := range ls {
 			l.Close()
+		}
+		for _, h := range hubs {
+			h.Close()
 		}
 		socks.Close()
 		httpd.Close()
@@ -121,8 +140,41 @@ func (s *Service) Start(ctx context.Context, set *config.Settings) error {
 		}
 	}
 
-	s.tun, s.socks, s.httpd, s.ls, s.listen = tun, socks, httpd, ls, desc
+	// Console 映射：只监听隧道 IP，不受出站 ACL 约束，不做认证。
+	open := s.SerialOpener
+	if open == nil {
+		open = console.OpenSerial
+	}
+	var consoleDesc []string
+	for _, m := range set.Consoles {
+		if !m.Enabled {
+			continue
+		}
+		hub := console.NewHub(m.Port, console.Params{Baud: m.Baud, DataBits: m.DataBits, Parity: m.Parity, StopBits: m.StopBits}, open, s.log)
+		hubs = append(hubs, hub)
+		for _, ip := range cfg.ListenAddrs() {
+			gl, err := tnet.ListenTCP(&net.TCPAddr{IP: ip.AsSlice(), Port: m.TCPPort})
+			if err != nil {
+				return fail(fmt.Errorf("在隧道地址 %s:%d 监听 Console %s 失败: %w", ip, m.TCPPort, m.Port, err))
+			}
+			ls = append(ls, gl)
+			addr := netip.AddrPortFrom(ip, uint16(m.TCPPort)).String()
+			hub.Listen = append(hub.Listen, addr)
+			consoleDesc = append(consoleDesc, fmt.Sprintf("%s (Console %s)", addr, m.Port))
+			name := m.Port
+			go func() {
+				if err := hub.Serve(gl); err != nil {
+					proxy.Logf(s.log, "Console %s 服务退出: %v", name, err)
+				}
+			}()
+		}
+	}
+
+	s.tun, s.socks, s.httpd, s.hubs, s.ls, s.listen = tun, socks, httpd, hubs, ls, desc
 	proxy.Logf(s.log, "已连接，代理监听: %v", desc)
+	if len(consoleDesc) > 0 {
+		proxy.Logf(s.log, "Console 监听: %v", consoleDesc)
+	}
 	return nil
 }
 
@@ -136,10 +188,13 @@ func (s *Service) Stop() {
 	for _, l := range s.ls {
 		l.Close()
 	}
+	for _, h := range s.hubs {
+		h.Close() // 断开所有 console 连接并关闭串口
+	}
 	s.socks.Close()
 	s.httpd.Close()
 	s.tun.Stop() // 关闭 netstack 会使其中所有连接失效
-	s.tun, s.socks, s.httpd, s.ls, s.listen = nil, nil, nil, nil, nil
+	s.tun, s.socks, s.httpd, s.hubs, s.ls, s.listen = nil, nil, nil, nil, nil, nil
 	proxy.Logf(s.log, "已断开")
 }
 
@@ -162,9 +217,14 @@ func (s *Service) Status() Status {
 	s.mu.Lock()
 	tun := s.tun
 	listen := append([]string(nil), s.listen...)
+	hubs := append([]*console.Hub(nil), s.hubs...)
 	s.mu.Unlock()
 	if tun == nil {
 		return Status{}
+	}
+	consoles := make([]console.Status, 0, len(hubs))
+	for _, h := range hubs {
+		consoles = append(consoles, h.Status())
 	}
 	ts := tun.Status()
 	return Status{
@@ -174,6 +234,7 @@ func (s *Service) Status() Status {
 		TxBytes:       ts.TxBytes,
 		Conns:         s.conns.Active(),
 		Listen:        listen,
+		Consoles:      consoles,
 	}
 }
 

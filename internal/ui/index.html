@@ -26,6 +26,13 @@
   pre { background: #111; color: #ddd; padding: 8px; border-radius: 4px; max-height: 260px; overflow: auto; font-size: 12px; margin: 0; white-space: pre-wrap; word-break: break-all; }
   .msg { margin-top: 8px; min-height: 20px; } .msg.err { color: #b91c1c; } .msg.ok { color: #15803d; }
   .hint { color: #777; font-size: 12px; }
+  .crow { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; padding: 8px 0; border-bottom: 1px solid #eee; }
+  .crow label { margin: 0 0 2px; font-size: 12px; }
+  .crow .en { display: flex; align-items: center; gap: 4px; padding-bottom: 6px; color: #222; font-size: 14px; }
+  .crow input[type=text], .crow input[type=number], .crow select { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccd; border-radius: 4px; font: 13px Consolas, Menlo, monospace; background: #fff; }
+  .crow .f-com { width: 120px; } .crow .f-tcp { width: 90px; } .crow .f-baud { width: 100px; } .crow .f-sel { width: 80px; }
+  .crow button { margin-right: 0; }
+  .cstat { margin: 2px 0; }
 </style>
 </head>
 <body>
@@ -40,6 +47,7 @@
     <div>接收 / 发送</div><div id="st-bytes">-</div>
     <div>当前连接数</div><div id="st-conns">-</div>
     <div>代理监听</div><div id="st-listen">-</div>
+    <div>Console</div><div id="st-consoles">-</div>
   </div>
   <p>
     <button id="btn-connect" class="primary">连接</button>
@@ -67,6 +75,16 @@
   <p class="hint">留空则不需要认证；开启认证需同时填写用户名和密码。代理只监听在隧道 IP 上。</p>
   <p id="noauth-warn" class="msg err" hidden>当前未启用认证，VPN 内任何主机都可以使用此代理</p>
   <label><input type="checkbox" id="auto"> 启动程序后自动连接</label>
+</section>
+
+<section>
+  <h2>Console 映射</h2>
+  <p class="hint">把本机的 COM 口映射成隧道 IP 上的 Telnet 端口，远端用 telnet、SecureCRT 或 PuTTY 即可登录设备的 console。COM 口可以从列表选择，也可以手填未列出的端口。</p>
+  <p class="msg err">未启用认证，VPN 内任何主机都可以连接这些端口。多人同时连接时共享同一会话，输入会互相干扰。</p>
+  <datalist id="serial-ports"></datalist>
+  <datalist id="bauds"><option value="1200"><option value="2400"><option value="4800"><option value="9600"><option value="19200"><option value="38400"><option value="57600"><option value="115200"></datalist>
+  <div id="consoles"></div>
+  <p><button id="btn-add-console">添加映射</button> <span id="ports-msg" class="hint"></span></p>
 </section>
 
 <section>
@@ -118,6 +136,105 @@ function showStatus(st) {
   $("st-listen").textContent = (st.listen || []).join("，") || "-";
   $("btn-connect").disabled = st.running;
   $("btn-disconnect").disabled = !st.running;
+  showConsoles(st.consoles);
+}
+
+// ---- Console 映射 ----
+function field(label, cls, el) {
+  const d = document.createElement("div");
+  const l = document.createElement("label"); l.textContent = label;
+  el.className = (el.className ? el.className + " " : "") + cls;
+  d.appendChild(l); d.appendChild(el);
+  return d;
+}
+function input(type, value, list) {
+  const i = document.createElement("input");
+  i.type = type; i.value = value; i.autocomplete = "off"; i.spellcheck = false;
+  if (list) i.setAttribute("list", list);
+  return i;
+}
+function select(opts, value) {
+  const s = document.createElement("select");
+  for (const o of opts) { const e = document.createElement("option"); e.value = o; e.textContent = o; s.appendChild(e); }
+  s.value = value;
+  return s;
+}
+function addConsoleRow(m) {
+  const row = document.createElement("div");
+  row.className = "crow";
+  const en = document.createElement("label"); en.className = "en";
+  const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!m.enabled;
+  en.appendChild(cb); en.appendChild(document.createTextNode("启用"));
+  const com = input("text", m.port, "serial-ports"); com.placeholder = "COM3";
+  const refresh = document.createElement("button"); refresh.type = "button"; refresh.textContent = "刷新";
+  refresh.title = "重新列出本机 COM 口";
+  refresh.onclick = () => loadPorts(true);
+  const del = document.createElement("button"); del.type = "button"; del.textContent = "删除";
+  del.onclick = () => row.remove();
+  row._get = () => ({
+    enabled: cb.checked, port: com.value.trim(), tcp_port: parseInt(tcp.value, 10) || 0,
+    baud: parseInt(baud.value, 10) || 0, data_bits: parseInt(db.value, 10),
+    parity: par.value, stop_bits: sb.value,
+  });
+  const tcp = input("number", m.tcp_port); tcp.min = 1; tcp.max = 65535;
+  const baud = input("number", m.baud, "bauds"); baud.min = 1; baud.max = 4000000;
+  const db = select(["5", "6", "7", "8"], String(m.data_bits));
+  const par = select(["none", "odd", "even", "mark", "space"], m.parity);
+  const sb = select(["1", "1.5", "2"], m.stop_bits);
+  row.appendChild(en);
+  row.appendChild(field("COM 口", "f-com", com));
+  const rb = document.createElement("div"); rb.appendChild(refresh); row.appendChild(rb);
+  row.appendChild(field("TCP 端口", "f-tcp", tcp));
+  row.appendChild(field("波特率", "f-baud", baud));
+  row.appendChild(field("数据位", "f-sel", db));
+  row.appendChild(field("校验", "f-sel", par));
+  row.appendChild(field("停止位", "f-sel", sb));
+  const dd = document.createElement("div"); dd.appendChild(del); row.appendChild(dd);
+  $("consoles").appendChild(row);
+}
+function consoleRows() { return Array.from($("consoles").children); }
+function collectConsoles() { return consoleRows().map(r => r._get()); }
+function nextTcpPort() {
+  const used = new Set(collectConsoles().map(m => m.tcp_port));
+  used.add(parseInt($("socks-port").value, 10)); used.add(parseInt($("http-port").value, 10));
+  let p = 2001; while (used.has(p)) p++;
+  return p;
+}
+$("btn-add-console").onclick = () => {
+  addConsoleRow({ enabled: true, port: "", tcp_port: nextTcpPort(), baud: 9600, data_bits: 8, parity: "none", stop_bits: "1" });
+};
+async function loadPorts(report) {
+  const dl = $("serial-ports"), msg = $("ports-msg");
+  try {
+    const r = await api("serial-ports");
+    dl.textContent = "";
+    for (const p of r.ports || []) {
+      const o = document.createElement("option");
+      o.value = p.name;
+      o.label = p.description + (p.usb && p.vid ? "  [USB " + p.vid + ":" + p.pid + "]" : "");
+      o.textContent = o.label;
+      dl.appendChild(o);
+    }
+    if (r.error) msg.textContent = "列举 COM 口失败：" + r.error + "（仍可手填端口名）";
+    else if (report || !(r.ports || []).length) msg.textContent = (r.ports || []).length ? "找到 " + r.ports.length + " 个 COM 口" : "没有找到 COM 口（仍可手填端口名）";
+    else msg.textContent = "";
+  } catch (e) { msg.textContent = "列举 COM 口失败：" + e; }
+}
+function showConsoles(list) {
+  const box = $("st-consoles");
+  box.textContent = "";
+  if (!list || !list.length) { box.textContent = "-"; return; }
+  for (const c of list) {
+    const d = document.createElement("div");
+    d.className = "cstat";
+    let t = c.port + " → " + ((c.listen || []).join("，") || "-") +
+      "；串口" + (c.open ? "已打开" : "未打开") + "；在线 " + c.clients + " 人" +
+      "；串口→网络 " + fmt(c.rx_bytes) + "，网络→串口 " + fmt(c.tx_bytes);
+    if (c.last_error) t += "；最近错误：" + c.last_error;
+    d.textContent = t;
+    if (c.last_error) d.style.color = "#b91c1c";
+    box.appendChild(d);
+  }
 }
 function showLogs(lines) {
   const el = $("logs"), atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
@@ -128,6 +245,8 @@ function fill(s) {
   $("wg").value = s.wg_config; $("socks-port").value = s.socks_port; $("http-port").value = s.http_port;
   $("user").value = s.username; $("pass").value = s.password;
   $("acl-allow").value = s.acl_allow; $("acl-deny").value = s.acl_deny; $("auto").checked = s.auto_connect;
+  $("consoles").textContent = "";
+  for (const m of s.consoles || []) addConsoleRow(m);
   updateAuthWarn();
 }
 function collect() {
@@ -135,6 +254,7 @@ function collect() {
     wg_config: $("wg").value, socks_port: parseInt($("socks-port").value, 10) || 0,
     http_port: parseInt($("http-port").value, 10) || 0, username: $("user").value, password: $("pass").value,
     acl_allow: $("acl-allow").value, acl_deny: $("acl-deny").value, auto_connect: $("auto").checked,
+    consoles: collectConsoles(),
   };
 }
 async function poll() {
@@ -160,6 +280,7 @@ $("wg-file").onchange = e => {
 (async () => {
   const d = await api("state");
   fill(d.settings); showStatus(d.status); showLogs(d.logs);
+  loadPorts(false);
   $("ver").textContent = d.version || "";
   setInterval(poll, 2000);
 })();

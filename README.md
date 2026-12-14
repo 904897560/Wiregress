@@ -74,9 +74,7 @@ With Wiregress, the second-line engineer works on their own computer with their 
 - **Standard WireGuard protocol**: connects directly to an existing WireGuard server. No dedicated server needs to be deployed.
 - **Free and lightweight**: this was the reason for building the tool. It maps the network the first-line computer sits on straight to the second-line team, which makes delivery and operations more efficient.
 
-### Planned features
-
-- **Console over Telnet**: the on-site engineer plugs a console cable (USB-to-serial) into this computer and opens Wiregress. The program maps the serial port to a Telnet port inside the tunnel, so the second-line engineer can log in to the switch's console remotely. This suits devices that have no management IP yet, or cases where the management network itself is broken.
+- **Console over Telnet**: the on-site engineer plugs a console cable (USB-to-serial) into this computer and opens Wiregress. The program maps the serial port to a Telnet port inside the tunnel, so the second-line engineer can log in to the switch's console remotely with plain `telnet`, SecureCRT or PuTTY. This suits devices that have no management IP yet, or cases where the management network itself is broken. See [Console over Telnet](#console-over-telnet).
 
 ### Before you use it
 
@@ -120,6 +118,7 @@ go test ./...
 | Status (运行状态) | Connection state, last handshake, bytes sent/received, current connection count, listen addresses |
 | WireGuard config (WireGuard 配置) | Paste text or choose a file. A saved PrivateKey/PresharedKey is shown as `<unchanged>`; saving it as is keeps the old value |
 | Proxy (代理) | SOCKS5 port (default 1080), HTTP port (default 8080), username, password (leave both empty for no authentication) |
+| Console mappings (Console 映射) | One row per mapped COM port: enable switch, COM port, TCP port, baud rate, data bits, parity, stop bits. See [Console over Telnet](#console-over-telnet) |
 | ACL (出站访问控制（ACL）) | Two CIDR lists: Allow (允许) and Deny (拒绝) |
 | Recent logs (最近日志) | The last 200 lines |
 
@@ -133,6 +132,42 @@ Evaluation order: **deny list > allow list > default rules**.
 - The Allow (允许) list is for permitting addresses that are denied by default, such as `127.0.0.1`. It is not an allowlist: public addresses that are not in the list are still allowed as usual.
 - To restrict access to certain subnets only, put all the other subnets in the Deny (拒绝) list (such as `10.0.0.0/8` and `192.168.0.0/16`).
 - Domain names are resolved by the local Windows machine. **Every resolved result** must pass the ACL, and the program then dials the IP that passed the check directly, so a second resolution cannot bypass it. IPv4-mapped addresses such as `::ffff:127.0.0.1` are converted back to IPv4 before the check.
+
+## Console over Telnet
+
+Wiregress can map a COM port of the Windows machine to a TCP port on the tunnel IP. The protocol is basic Telnet negotiation, so a remote engineer can log in to the console of an on-site device with an ordinary `telnet`, SecureCRT or PuTTY.
+
+### Configuration
+
+In the Console mappings (Console 映射) section of the config page, click Add mapping (添加映射) and fill in:
+
+| Field | Description |
+| --- | --- |
+| Enable (启用) | Only enabled mappings listen. Disabled rows are kept but still validated |
+| COM port (COM 口) | Choose from the list of COM ports on this machine (USB devices show their friendly name), or type a port that is not listed. The Refresh (刷新) button lists the ports again |
+| TCP port (TCP 端口) | The port to listen on, on the tunnel IP. A new row takes the smallest unused port from 2001. It must differ from the SOCKS5 and HTTP ports and from other mappings |
+| Baud rate (波特率) | Default 9600. Any positive integer up to 4000000; common values are in the drop-down |
+| Data bits (数据位) | 5-8, default 8 |
+| Parity (校验) | none / odd / even / mark / space, default none |
+| Stop bits (停止位) | 1 / 1.5 / 2, default 1 |
+
+The same COM port (case-insensitive) cannot appear twice. Saving while connected reconnects, and the status area shows, for each mapping, the listen address, whether the COM port is open, the number of clients online, bytes in each direction and the last error.
+
+### Usage
+
+The COM port is opened when the first client connects and closed when the last one disconnects.
+
+```sh
+# Wiregress on Windows is 10.8.0.4, and COM3 is mapped to TCP port 2001
+telnet 10.8.0.4 2001
+```
+
+On connecting, the server sends the Telnet negotiation, replays the most recent 4 KiB of serial output, then prints a line such as `Wiregress: COM3 9600 8N1，当前 2 人在线` (the Chinese part means "2 people online now").
+
+- **Several people share one session.** Output from the serial port goes to every connection, and the input of every connection goes to the serial port, so input from different people interleaves.
+- **Sending a break**: in `telnet`, press `Ctrl+]` to get the `telnet>` prompt and enter `send brk`. Wiregress then sends a 250 ms break on the serial port.
+- A connection that cannot keep up is disconnected, which does not affect the others. If the serial port fails (for example a USB adapter is unplugged), all connections are told and disconnected, and the next connection tries to open the port again. If the port cannot be opened, the client gets the error and is disconnected.
+- **Console ports have no authentication** and are not subject to the outbound ACL. Any host in the VPN can connect. Limit access with the relay server's firewall.
 
 ## Relay server configuration example
 
@@ -254,7 +289,8 @@ internal/wgconf     wg-quick parsing, IpcSet generation, key redaction/restorati
 internal/tunnel     wireguard-go + netstack lifecycle and state
 internal/proxy      Shared helpers; the two proxies in socks5/ and httpproxy/
 internal/acl        Outbound ACL and a Dialer that applies the checks
-internal/service    Combines the tunnel with the two proxies; includes end-to-end integration tests
+internal/console    COM port to Telnet mapping (Telnet negotiation, shared sessions, serial port listing)
+internal/service    Combines the tunnel with the proxies and console mappings; includes end-to-end integration tests
 internal/config     config.json read/write (encrypted)
 internal/logx       Rotation, redaction, in-memory ring buffer
 internal/platform   DPAPI, autostart, single instance, open browser (split by platform with build tags)
@@ -264,6 +300,7 @@ internal/ui         Config page (HTTP) and tray (Windows only)
 ## Security notes
 
 - **No authentication by default, open to every host in the VPN.** Use it together with access control rules (the ACL and the relay server's firewall), or turn on authentication.
+- **The Console ports have no authentication either.** Anyone in the VPN who can reach a mapped TCP port can type into the device's console, and the ACL does not apply to them. Map only the COM ports you need and limit access with the relay server's firewall.
 - **Expose the proxy only to clients in the VPN that you trust.** Anyone who can connect to the proxy (or anyone holding the password when authentication is on) can reach the internal network with this Windows machine's network identity (`10.x`, `192.168.x` and so on are allowed by default). If the network this machine sits on has sensitive services, add those subnets to the ACL Deny (拒绝) list.
 - On the relay server, use the firewall to limit which clients can reach `Wiregress` on `1080/8080` (see the `iptables` examples above).
 - With authentication on, it uses plaintext Basic / RFC1929 username and password. They travel inside the WireGuard tunnel, so the link itself is encrypted. Do not map these two ports to the public internet.
@@ -280,9 +317,11 @@ internal/ui         Config page (HTTP) and tray (Windows only)
 - The tray is available only on Windows (`wiregress.exe`); on macOS/Linux use `wiregress-cli`.
 - Plain HTTP forwarding handles only `http://` absolute URIs and does not forward `Upgrade` requests such as WebSocket. Use `CONNECT` when you need that.
 - Forwarded connections have no idle timeout: after one side half-closes, the other side can stay open indefinitely.
+- Console over Telnet: no flow control (RTS/CTS, XON/XOFF), and no RFC 2217, so the remote side cannot change the serial parameters. Several people connected at once share one session, so their input interferes.
+- The real serial port has only been tested against fake serial ports so far. It has not been verified on a real Windows machine with real hardware.
 
 ## License
 
-[Apache-2.0](LICENSE). Depends on wireguard-go (MIT), gVisor (Apache-2.0), fyne.io/systray (Apache-2.0) and golang.org/x/* (BSD-3-Clause).
+[Apache-2.0](LICENSE). Depends on wireguard-go (MIT), gVisor (Apache-2.0), fyne.io/systray (Apache-2.0), go.bug.st/serial (BSD-3-Clause) and golang.org/x/* (BSD-3-Clause).
 
 WireGuard is a registered trademark of Jason A. Donenfeld. This project is not affiliated with the official WireGuard project; it is only a client that implements the compatible protocol.

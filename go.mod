@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	fyne.io/systray v1.12.2
+	go.bug.st/serial v1.8.0
 	golang.org/x/crypto v0.37.0
 	golang.org/x/net v0.39.0
 	golang.org/x/sys v0.51.0

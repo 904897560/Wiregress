@@ -112,8 +112,14 @@ func TestEndToEnd(t *testing.T) {
 	set.Username, set.Password = "wguser", "wgpass"
 	set.WGConfig = proxyText
 	set.ACLAllow = []string{"127.0.0.1"} // 显式放行 httptest 地址
+	set.Consoles = []config.ConsoleMapping{
+		{Enabled: true, Port: "COM3", TCPPort: 2001, Baud: 115200, DataBits: 7, Parity: "even", StopBits: "2"},
+		{Enabled: false, Port: "COM9", TCPPort: 2009, Baud: 9600, DataBits: 8, Parity: "none", StopBits: "1"},
+	}
+	fakeSerial := &svcFakeSerial{}
 
 	svc := New(nil)
+	svc.SerialOpener = fakeSerial.Open
 	if err := svc.Start(context.Background(), set); err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +230,9 @@ func TestEndToEnd(t *testing.T) {
 	if !st.Running || st.RxBytes == 0 || st.TxBytes == 0 || len(st.Listen) != 2 {
 		t.Fatalf("status after traffic: %+v", st)
 	}
+
+	// ---- Console over Telnet（会 Stop 服务，下面的阶段会重新 Start）----
+	consoleSubtests(t, svc, rnet, fakeSerial)
 
 	// ---- 不认证模式：用户名和密码都为空 ----
 	svc.Stop()

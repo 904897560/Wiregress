@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wiregress/internal/config"
+	"wiregress/internal/console"
 	"wiregress/internal/logx"
 	"wiregress/internal/proxy"
 	"wiregress/internal/service"
@@ -20,6 +21,8 @@ type App struct {
 	Log     *logx.Writer
 	Logger  proxy.Logger
 	CfgPath string
+	// SerialLister 列出系统串口；nil 时使用 Svc 的 SerialLister（测试可注入假实现）。
+	SerialLister console.Lister
 
 	// busy 防止并发的连接/断开/保存互相踩踏。
 	busy sync.Mutex
@@ -48,7 +51,16 @@ func (a *App) Settings() config.Settings {
 	c := *a.set
 	c.ACLAllow = append([]string(nil), a.set.ACLAllow...)
 	c.ACLDeny = append([]string(nil), a.set.ACLDeny...)
+	c.Consoles = append([]config.ConsoleMapping(nil), a.set.Consoles...)
 	return c
+}
+
+// SerialPorts 列出系统串口。
+func (a *App) SerialPorts() ([]console.PortInfo, error) {
+	if a.SerialLister != nil {
+		return a.SerialLister()
+	}
+	return a.Svc.ListSerialPorts()
 }
 
 // Connect 用当前设置启动。

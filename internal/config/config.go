@@ -20,6 +20,43 @@ const (
 	DefaultHTTPPort  = 8080
 )
 
+// Console 映射的默认值和上限。
+const (
+	DefaultConsoleBaud     = 9600
+	MaxConsoleBaud         = 4000000
+	DefaultConsoleDataBits = 8
+	DefaultConsoleParity   = "none"
+	DefaultConsoleStopBits = "1"
+)
+
+// ConsoleMapping 把一个 COM 口映射成隧道 IP 上的一个 Telnet 端口。
+// JSON 标签同时用于落盘和配置页接口。
+type ConsoleMapping struct {
+	Enabled  bool   `json:"enabled"`
+	Port     string `json:"port"`      // 如 COM3
+	TCPPort  int    `json:"tcp_port"`  // 隧道 IP 上的监听端口
+	Baud     int    `json:"baud"`      // 默认 9600
+	DataBits int    `json:"data_bits"` // 5-8，默认 8
+	Parity   string `json:"parity"`    // none/odd/even/mark/space，默认 none
+	StopBits string `json:"stop_bits"` // "1"/"1.5"/"2"，默认 "1"
+}
+
+// applyDefaults 把零值字段填成默认值。
+func (m *ConsoleMapping) applyDefaults() {
+	if m.Baud == 0 {
+		m.Baud = DefaultConsoleBaud
+	}
+	if m.DataBits == 0 {
+		m.DataBits = DefaultConsoleDataBits
+	}
+	if m.Parity == "" {
+		m.Parity = DefaultConsoleParity
+	}
+	if m.StopBits == "" {
+		m.StopBits = DefaultConsoleStopBits
+	}
+}
+
 // Settings 是内存中的明文配置。
 type Settings struct {
 	WGConfig    string // 完整 wg-quick 文本（含密钥）
@@ -30,6 +67,7 @@ type Settings struct {
 	ACLAllow    []string // 每项一个 CIDR 或 IP
 	ACLDeny     []string
 	AutoConnect bool
+	Consoles    []ConsoleMapping
 }
 
 // file 是落盘格式。敏感字段是密文。
@@ -43,6 +81,8 @@ type file struct {
 	ACLAllow    []string `json:"acl_allow"`
 	ACLDeny     []string `json:"acl_deny"`
 	AutoConnect bool     `json:"auto_connect"`
+
+	Consoles []ConsoleMapping `json:"consoles"`
 }
 
 // DefaultPath 返回默认配置文件路径。
@@ -92,6 +132,10 @@ func Load(path string) (*Settings, error) {
 		ACLAllow:    f.ACLAllow,
 		ACLDeny:     f.ACLDeny,
 		AutoConnect: f.AutoConnect,
+		Consoles:    f.Consoles, // 旧配置文件没有该字段时为空列表
+	}
+	for i := range s.Consoles {
+		s.Consoles[i].applyDefaults()
 	}
 	if f.WGConfigEnc != "" {
 		b, err := platform.Unprotect(f.WGConfigEnc)
@@ -126,6 +170,7 @@ func (s *Settings) Save(path string) error {
 		ACLAllow:    nonNil(s.ACLAllow),
 		ACLDeny:     nonNil(s.ACLDeny),
 		AutoConnect: s.AutoConnect,
+		Consoles:    append([]ConsoleMapping{}, s.Consoles...),
 	}
 	var err error
 	if s.WGConfig != "" {
@@ -209,6 +254,53 @@ func (s *Settings) Validate() error {
 	if strings.TrimSpace(s.WGConfig) != "" {
 		if _, err := wgconf.Parse(s.WGConfig); err != nil {
 			return fmt.Errorf("WireGuard 配置: %w", err)
+		}
+	}
+	return s.validateConsoles()
+}
+
+// validateConsoles 检查所有映射（不论是否启用）。错误信息指出是第几条映射。
+func (s *Settings) validateConsoles() error {
+	tcpPorts := map[int]int{}    // TCP 端口 -> 第一次出现的映射序号
+	comPorts := map[string]int{} // 大写 COM 口名 -> 序号
+	for i, m := range s.Consoles {
+		n := i + 1
+		if strings.TrimSpace(m.Port) == "" {
+			return fmt.Errorf("Console 映射 #%d: COM 口不能为空", n)
+		}
+		if m.TCPPort < 1 || m.TCPPort > 65535 {
+			return fmt.Errorf("Console 映射 #%d: TCP 端口 %d 无效（1-65535）", n, m.TCPPort)
+		}
+		if m.TCPPort == s.SocksPort {
+			return fmt.Errorf("Console 映射 #%d: TCP 端口 %d 与 SOCKS5 端口冲突", n, m.TCPPort)
+		}
+		if m.TCPPort == s.HTTPPort {
+			return fmt.Errorf("Console 映射 #%d: TCP 端口 %d 与 HTTP 代理端口冲突", n, m.TCPPort)
+		}
+		if first, ok := tcpPorts[m.TCPPort]; ok {
+			return fmt.Errorf("Console 映射 #%d: TCP 端口 %d 与映射 #%d 重复", n, m.TCPPort, first)
+		}
+		tcpPorts[m.TCPPort] = n
+		key := strings.ToUpper(strings.TrimSpace(m.Port))
+		if first, ok := comPorts[key]; ok {
+			return fmt.Errorf("Console 映射 #%d: %s 与映射 #%d 重复，同一个 COM 口只能映射一次", n, m.Port, first)
+		}
+		comPorts[key] = n
+		if m.Baud < 1 || m.Baud > MaxConsoleBaud {
+			return fmt.Errorf("Console 映射 #%d: 波特率 %d 无效（1-%d）", n, m.Baud, MaxConsoleBaud)
+		}
+		if m.DataBits < 5 || m.DataBits > 8 {
+			return fmt.Errorf("Console 映射 #%d: 数据位 %d 无效（5-8）", n, m.DataBits)
+		}
+		switch m.Parity {
+		case "none", "odd", "even", "mark", "space":
+		default:
+			return fmt.Errorf("Console 映射 #%d: 校验 %q 无效（none/odd/even/mark/space）", n, m.Parity)
+		}
+		switch m.StopBits {
+		case "1", "1.5", "2":
+		default:
+			return fmt.Errorf("Console 映射 #%d: 停止位 %q 无效（1/1.5/2）", n, m.StopBits)
 		}
 	}
 	return nil

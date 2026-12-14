@@ -2,6 +2,23 @@
 
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0] - 2026-12-14
+
+### 新增
+
+- Console over Telnet：把 Windows 的 COM 口映射成隧道 IP 上的 TCP 端口，协议为基础 Telnet 协商，远端用 telnet、SecureCRT 或 PuTTY 即可登录现场设备的 console。配置页的 "Console 映射" 区块可列出本机 COM 口（含 USB 设备的友好名称和 VID/PID，也可手填），设置波特率（默认 9600，上限 4000000）、数据位、校验和停止位。
+- 支持多个映射；同一个口多人共享会话：串口输出广播给所有连接，所有连接的输入都写入串口。新连接会先收到最近 4 KiB 输出的回放和一行在线人数提示。第一个连接到来时打开 COM 口，最后一个断开后关闭。
+- 收到 Telnet `IAC BRK` 时向串口发送 250 ms 的 break（telnet 中 `Ctrl+]` 后输入 `send brk`）。
+- 串口读出错（如 USB 拔出）时通知并断开所有连接，之后的新连接会重新尝试打开。发送太慢的连接会被断开，不影响其他人。
+- 配置页和 `/api/status` 显示每个映射的监听地址、COM 口是否打开、在线人数、收发字节和最近错误。新增 `GET api/serial-ports`。
+- 依赖新增 `go.bug.st/serial`。
+
+### 已知限制
+
+- 没有认证：VPN 内任何主机都可以连接 console 端口，也不受出站 ACL 约束。多人同时连接时输入会互相干扰。
+- 不支持流控（RTS/CTS、XON/XOFF），不支持 RFC2217 远程改参数。
+- 实际串口读写只在 Windows 真机上有设计意图，目前只用假串口测试过，尚未在真实串口和 USB 转串口设备上验证。
+
 ## [0.1.1] - 2026-12-13
 
 首个正式发布版本，取代已撤回的 0.1.0。
