@@ -32,7 +32,7 @@ Both the VPN client and Wiregress connect **out** to the relay server, so the si
 
 ## Download
 
-Download `wiregress-<version>-windows-amd64.zip` from [Releases](https://github.com/904897560/Wiregress/releases), unzip it, and run `wiregress.exe`. No installation or administrator rights needed. The current version is 0.1.1. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
+Download `wiregress-<version>-windows-amd64.zip` from [Releases](https://github.com/904897560/Wiregress/releases), unzip it, and run `wiregress.exe`. No installation or administrator rights needed. The current version is 0.3.0. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
 
 ## Typical scenario: a second-line engineer accessing an on-site management network remotely
 
@@ -119,6 +119,7 @@ go test ./...
 | WireGuard config (WireGuard 配置) | Paste text or choose a file. A saved PrivateKey/PresharedKey is shown as `<unchanged>`; saving it as is keeps the old value |
 | Proxy (代理) | SOCKS5 port (default 1080), HTTP port (default 8080), username, password (leave both empty for no authentication) |
 | Console mappings (Console 映射) | One row per mapped COM port: enable switch, COM port, TCP port, baud rate, data bits, parity, stop bits. See [Console over Telnet](#console-over-telnet) |
+| Remote administration (远程管理) | Switch, port, remote address (from the status), and whether the WireGuard config has a PresharedKey. See [Remote administration](#remote-administration) |
 | ACL (出站访问控制（ACL）) | Two CIDR lists: Allow (允许) and Deny (拒绝) |
 | Recent logs (最近日志) | The last 200 lines |
 
@@ -168,6 +169,28 @@ On connecting, the server sends the Telnet negotiation, replays the most recent 
 - **Sending a break**: in `telnet`, press `Ctrl+]` to get the `telnet>` prompt and enter `send brk`. Wiregress then sends a 250 ms break on the serial port.
 - A connection that cannot keep up is disconnected, which does not affect the others. If the serial port fails (for example a USB adapter is unplugged), all connections are told and disconnected, and the next connection tries to open the port again. If the port cannot be opened, the client gets the error and is disconnected.
 - **Console ports have no authentication** and are not subject to the outbound ACL. Any host in the VPN can connect. Limit access with the relay server's firewall.
+
+## Zero-config distribution
+
+Put `wiregress.exe` and your WireGuard config in the same folder (or the same zip), send it to the person on site, and they just double-click `wiregress.exe`. No pasting, no clicking Connect.
+
+- Lookup order: first a file named `wiregress.conf` in the exe's folder (case-insensitive). If it does not exist, all `*.conf` files in that folder (case-insensitive, not recursive) are sorted by file name and the first one that parses as a valid wg-quick config is used. If `wiregress.conf` exists but is invalid, that is an error; Wiregress does not fall back to the other `.conf` files. A UTF-8 BOM and CRLF line endings are fine.
+- The SHA-256 of the file is stored in `config.json` (`sidecar_hash`). The file is imported only when its hash differs from the stored one. If the file has not changed, changes made on the local config page are **not** overwritten at the next start. To push a new config, replace the file.
+- When a valid file is found, Wiregress connects automatically on **every** start, ignoring the "auto connect" switch (启动程序后自动连接), and does not open the browser on first run. The file is never modified or deleted.
+- If every candidate is invalid, Wiregress logs the error, shows it in the tray menu and tooltip (the tray library has no balloon notifications) and in the Status area of the config page (`sidecar_error` in `api/status`), then starts as usual. `api/status` also has `sidecar_file`, the name of the file in use (file name only, no directory).
+- `wiregress-cli` does the same when `-config` is not given.
+
+## Remote administration
+
+Once connected, Wiregress also serves the same config page on the tunnel IP, so a second-line engineer can look at and change the settings without anyone on site clicking anything.
+
+- Address: `http://<tunnel IP>:9090/`, for example `http://10.8.0.4:9090/`. The addresses are shown in the tray menu and in the Remote administration (远程管理) section of the local config page. The port is `remote_admin_port` (default 9090). It is on by default (`remote_admin`); switch it off in the same section. It listens on the tunnel IP only and the outbound ACL does not apply to it.
+- Login: the **PresharedKey** of any `[Peer]` in the WireGuard config Wiregress is using. Paste it into the login page (the key is whitespace-trimmed and compared in constant time against every PSK). **Without a PresharedKey nobody can log in**; the page then says "当前 WireGuard 配置没有 PresharedKey，无法远程登录" (the current WireGuard config has no PresharedKey, so remote login is impossible). On the relay server, give the Wiregress peer a PresharedKey (`wg genpsk`, then `PresharedKey = ...` in both the server's `[Peer]` and the Wiregress config).
+- A logged-in user has full permissions: everything the local config page can do, including changing the WireGuard config and disconnecting. Secrets are never echoed: keys and the proxy password show as `<unchanged>`.
+- Session: a random cookie (`HttpOnly; SameSite=Strict`), valid for 12 hours of inactivity. Saving a config that changes the set of PresharedKeys signs everyone out. There is a Log out (退出登录) button.
+- Rate limit: 5 failed logins from one remote IP within 1 minute lock that IP out for 5 minutes (HTTP 429, even with the right key). Login, failure, lockout, logout and every state-changing request are logged with the remote address, never with the key or request body.
+- Request checks: `Host` must equal the address the request arrived on, and `POST` needs `Content-Type: application/json` and a same-origin `Origin`.
+- Disconnecting, or saving a changed WireGuard config, can cut your own access, and only someone on site can bring it back. The page shows a permanent warning and asks for confirmation. After a save that reconnects, the page shows "正在重连…" (reconnecting) and polls every 2 seconds for up to 60 seconds.
 
 ## Relay server configuration example
 
@@ -304,10 +327,14 @@ internal/ui         Config page (HTTP) and tray (Windows only)
 - **Expose the proxy only to clients in the VPN that you trust.** Anyone who can connect to the proxy (or anyone holding the password when authentication is on) can reach the internal network with this Windows machine's network identity (`10.x`, `192.168.x` and so on are allowed by default). If the network this machine sits on has sensitive services, add those subnets to the ACL Deny (拒绝) list.
 - On the relay server, use the firewall to limit which clients can reach `Wiregress` on `1080/8080` (see the `iptables` examples above).
 - With authentication on, it uses plaintext Basic / RFC1929 username and password. They travel inside the WireGuard tunnel, so the link itself is encrypted. Do not map these two ports to the public internet.
-- The program does not generate passwords automatically. When you turn on authentication, set a sufficiently long random password yourself. The program does not rate-limit failed logins.
+- The program does not generate passwords automatically. When you turn on authentication, set a sufficiently long random password yourself. The program does not rate-limit failed proxy logins (remote administration does, see above).
 - Loopback, local addresses and link-local are denied by default to stop clients from using the proxy to reach local services on this Windows machine (including the config page). Think carefully before allowing `127.0.0.0/8`.
 - Protections of the config page: it listens only on `127.0.0.1`, the URL contains a 192-bit random token, `Host` is checked (against DNS rebinding), and write operations require `application/json` and check `Origin` (against CSRF). Other users on the same machine may still see the URL through the process list or browser history, so be careful on multi-user machines.
 - The private key is bound to the current Windows user through DPAPI, but a malicious program running as the same user can decrypt it as well.
+- **A `wiregress.conf` file contains the private key in plain text.** Send it only to people you trust, and delete the copies when the job is done.
+- **Anyone who has the conf file also knows the PresharedKey, so they can log in to remote administration too** (when the config has a PresharedKey and the remote side can reach port 9090 through the tunnel).
+- Remote administration gives full control over Wiregress. On the relay server, use the firewall to allow only the second-line engineers' addresses to reach port 9090 on the Wiregress tunnel IP.
+- **Remote administration is plain HTTP inside the tunnel, with no TLS.** The WireGuard tunnel encrypts it on the wire, but the relay server and anyone on the VPN who can read the traffic at the tunnel endpoints are trusted.
 
 ## Known limitations
 
@@ -319,6 +346,9 @@ internal/ui         Config page (HTTP) and tray (Windows only)
 - Forwarded connections have no idle timeout: after one side half-closes, the other side can stay open indefinitely.
 - Console over Telnet: no flow control (RTS/CTS, XON/XOFF), and no RFC 2217, so the remote side cannot change the serial parameters. Several people connected at once share one session, so their input interferes.
 - The real serial port has only been tested against fake serial ports so far. It has not been verified on a real Windows machine with real hardware.
+- Zero-config distribution: when `wiregress.conf` exists it is the only file used, and if it is invalid there is no fallback to other `.conf` files. A hash that has not changed never overwrites local edits.
+- Remote administration: HTTP only, no TLS. Sessions and login rate-limit counters live in memory and are cleared when the program restarts. It cannot be used when the WireGuard config has no PresharedKey.
+- The tray shows a sidecar error only as a menu row and tooltip, because the tray library has no balloon notifications. The new tray rows have been cross-compiled and vetted, but not run on a real Windows machine.
 
 ## License
 

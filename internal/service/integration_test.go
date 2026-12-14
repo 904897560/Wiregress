@@ -120,6 +120,11 @@ func TestEndToEnd(t *testing.T) {
 
 	svc := New(nil)
 	svc.SerialOpener = fakeSerial.Open
+	// 远程管理用一个桩处理器（service 不能依赖 ui；带认证的完整流程在 ui 包的隧道测试里）。
+	svc.AdminHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		la, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+		fmt.Fprintf(w, "admin-ok host=%s local=%v", r.Host, la)
+	})
 	if err := svc.Start(context.Background(), set); err != nil {
 		t.Fatal(err)
 	}
@@ -319,6 +324,69 @@ func TestEndToEnd(t *testing.T) {
 		waitHandshake(t, svc)
 		if _, err := get(socksClient(set.Username, set.Password), plain.URL); err == nil {
 			t.Fatal("deny list must win")
+		}
+	})
+
+	// ---- 远程管理：只在隧道 IP 上监听，不受出站 ACL 约束 ----
+	adminAddr := fmt.Sprintf("%s:%d", proxyIP, set.RemoteAdminPort)
+	adminClient := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: rnet.DialContext}}
+	t.Run("remote admin reachable through tunnel", func(t *testing.T) {
+		svc.Stop()
+		set.ACLAllow, set.ACLDeny = nil, []string{"10.0.0.0/8"} // 出站 ACL 不影响远程管理
+		if err := svc.Start(context.Background(), set); err != nil {
+			t.Fatal(err)
+		}
+		waitHandshake(t, svc)
+		if got := svc.Status().AdminListen; len(got) != 1 || got[0] != "http://"+adminAddr+"/" {
+			t.Fatalf("AdminListen = %v", got)
+		}
+		body, err := get(adminClient, "http://"+adminAddr+"/")
+		if err != nil || !strings.Contains(body, "admin-ok") || !strings.Contains(body, "local="+adminAddr) {
+			t.Fatalf("body=%q err=%v", body, err)
+		}
+	})
+	t.Run("remote admin disabled refuses connections", func(t *testing.T) {
+		svc.Stop()
+		if got := svc.Status().AdminListen; len(got) != 0 {
+			t.Fatalf("AdminListen after Stop = %v", got)
+		}
+		set.RemoteAdmin = false
+		defer func() { set.RemoteAdmin = true }()
+		if err := svc.Start(context.Background(), set); err != nil {
+			t.Fatal(err)
+		}
+		waitHandshake(t, svc)
+		if got := svc.Status().AdminListen; len(got) != 0 {
+			t.Fatalf("AdminListen = %v, want none", got)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if c, err := rnet.DialContext(ctx, "tcp", adminAddr); err == nil {
+			c.Close()
+			t.Fatal("remote_admin=false must not listen")
+		}
+		// 代理仍然可用
+		if body, err := get(socksClient(set.Username, set.Password), plain.URL); err != nil && !strings.Contains(err.Error(), "not allowed") {
+			t.Fatalf("proxy broken: %q %v", body, err)
+		}
+	})
+	t.Run("no AdminHandler means no listener", func(t *testing.T) {
+		svc.Stop()
+		h := svc.AdminHandler
+		svc.AdminHandler = nil
+		defer func() { svc.AdminHandler = h }()
+		if err := svc.Start(context.Background(), set); err != nil {
+			t.Fatal(err)
+		}
+		waitHandshake(t, svc)
+		if got := svc.Status().AdminListen; len(got) != 0 {
+			t.Fatalf("AdminListen = %v", got)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if c, err := rnet.DialContext(ctx, "tcp", adminAddr); err == nil {
+			c.Close()
+			t.Fatal("nil AdminHandler must not listen")
 		}
 	})
 }

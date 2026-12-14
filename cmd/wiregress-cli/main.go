@@ -69,6 +69,35 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// 使用默认配置路径时，处理 exe 同目录的 wiregress.conf（或其他有效的 *.conf）。
+	var sidecar config.SidecarResult
+	var sidecarErr error
+	if *cfgPath == def {
+		if exeDir, err := config.ExeDir(); err != nil {
+			fmt.Fprintln(os.Stderr, "无法确定 exe 所在目录，跳过同目录配置:", err)
+		} else {
+			sidecar, sidecarErr = config.ImportSidecar(exeDir, set)
+			for _, sk := range sidecar.Skipped {
+				fmt.Fprintf(os.Stderr, "同目录配置文件 %s 无效，已跳过: %s\n", filepath.Base(sk.Path), sk.Reason)
+			}
+			switch {
+			case sidecarErr != nil:
+				fmt.Fprintln(os.Stderr, "同目录配置错误:", sidecarErr)
+			case sidecar.Found && sidecar.Imported:
+				fmt.Fprintf(os.Stderr, "使用同目录配置文件 %s（内容有变化，已导入）\n", filepath.Base(sidecar.Path))
+			case sidecar.Found:
+				fmt.Fprintf(os.Stderr, "使用同目录配置文件 %s（内容未变化，保留本机配置）\n", filepath.Base(sidecar.Path))
+			}
+			if sidecar.Imported {
+				if err := set.Validate(); err != nil {
+					return err
+				}
+				if err := set.Save(*cfgPath); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if *importFile != "" {
 		b, err := os.ReadFile(*importFile)
 		if err != nil {
@@ -96,6 +125,12 @@ func run() error {
 
 	svc := service.New(logger)
 	app := ui.NewApp(svc, logw, logger, *cfgPath, set)
+	if sidecar.Found {
+		app.SetSidecar(filepath.Base(sidecar.Path), "")
+	} else if sidecarErr != nil {
+		app.SetSidecar("", sidecarErr.Error())
+	}
+	svc.AdminHandler = ui.NewRemoteWeb(app).Handler()
 
 	if *withWeb {
 		web, err := ui.NewWeb(app)
@@ -126,7 +161,11 @@ func run() error {
 			fmt.Fprintln(os.Stderr, "密码: （已隐藏，使用 -show-password 显示）")
 		}
 	}
-	fmt.Fprintf(os.Stderr, "监听: %v\n按 Ctrl+C 退出\n", svc.Status().Listen)
+	fmt.Fprintf(os.Stderr, "监听: %v\n", svc.Status().Listen)
+	if a := svc.Status().AdminListen; len(a) > 0 {
+		fmt.Fprintf(os.Stderr, "远程管理: %v\n", a)
+	}
+	fmt.Fprintln(os.Stderr, "按 Ctrl+C 退出")
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)

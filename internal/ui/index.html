@@ -33,16 +33,40 @@
   .crow .f-com { width: 120px; } .crow .f-tcp { width: 90px; } .crow .f-baud { width: 100px; } .crow .f-sel { width: 80px; }
   .crow button { margin-right: 0; }
   .cstat { margin: 2px 0; }
+  .banner { background: #fef3c7; border: 1px solid #d97706; color: #78350f; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+  [hidden] { display: none !important; }
+  input[type=password] { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccd; border-radius: 4px; font: 13px Consolas, Menlo, monospace; }
+  #login { max-width: 420px; margin: 40px auto; }
 </style>
 </head>
 <body>
 <main>
+
+<div id="login" hidden>
+  <h1>Wiregress 远程管理</h1>
+  <section>
+    <div id="login-form">
+      <label for="psk">PresharedKey</label>
+      <input type="password" id="psk" autocomplete="off" spellcheck="false" placeholder="WireGuard 配置里 [Peer] 的 PresharedKey">
+      <p><button id="btn-login" class="primary">登录</button></p>
+    </div>
+    <p id="login-nopsk" class="msg err" hidden>当前 WireGuard 配置没有 PresharedKey，无法远程登录</p>
+    <div id="login-msg" class="msg"></div>
+  </section>
+</div>
+
+<div id="app" hidden>
+<div id="remote-banner" class="banner" hidden>
+  <span>这是远程管理页面。修改 WireGuard 配置或断开连接后，可能失去远程访问，只能请现场恢复。</span>
+  <button id="btn-logout">退出登录</button>
+</div>
 <h1>Wiregress 配置 <small id="ver" class="hint"></small></h1>
 
 <section>
   <h2>运行状态</h2>
   <div class="status">
     <div>状态</div><div><span id="dot" class="dot"></span><span id="st-text">-</span></div>
+    <div>同目录配置</div><div id="st-sidecar">-</div>
     <div>最近握手</div><div id="st-hs">-</div>
     <div>接收 / 发送</div><div id="st-bytes">-</div>
     <div>当前连接数</div><div id="st-conns">-</div>
@@ -88,6 +112,17 @@
 </section>
 
 <section>
+  <h2>远程管理</h2>
+  <p class="hint">在隧道 IP 上提供本配置页（HTTP，没有 TLS），用 WireGuard 配置里任意一个 [Peer] 的 PresharedKey 登录，登录后拥有全部权限。</p>
+  <label><input type="checkbox" id="ra-enable"> 启用远程管理</label>
+  <div class="row">
+    <div><label for="ra-port">端口</label><input type="number" id="ra-port" min="1" max="65535"></div>
+    <div><label>远程访问地址</label><div id="ra-urls">-</div></div>
+  </div>
+  <p id="ra-nopsk" class="msg err" hidden>没有 PresharedKey，远程管理无法登录</p>
+</section>
+
+<section>
   <h2>出站访问控制（ACL）</h2>
   <p class="hint">默认拒绝 loopback、本机地址、link-local、组播。每行一个 CIDR 或 IP。判定顺序：拒绝列表 &gt; 允许列表 &gt; 默认规则。</p>
   <div class="row">
@@ -106,11 +141,19 @@
   <h2>最近日志</h2>
   <pre id="logs"></pre>
 </section>
+</div>
 </main>
 
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
+
+let remote = false;      // 远程管理页面（经隧道访问，需要登录）
+let loadedWG = "";       // 最近一次载入的 WireGuard 配置文本，用来判断保存时是否有改动
+let loadedRemote = "";   // 最近一次载入的远程管理设置
+let pollTimer = null, reconnecting = false;
+
+class Unauthorized extends Error {}
 
 async function api(path, method, body) {
   const opt = { method: method || "GET", headers: {} };
@@ -119,7 +162,11 @@ async function api(path, method, body) {
     opt.body = JSON.stringify(body || {});
   }
   const r = await fetch("api/" + path, opt);
-  return r.json();
+  if (r.status === 401 && remote && path !== "login") throw new Unauthorized();
+  let j;
+  try { j = await r.json(); } catch (e) { j = { ok: false, error: "HTTP " + r.status }; }
+  if (j && typeof j === "object" && !Array.isArray(j)) j._http = r.status;
+  return j;
 }
 function say(text, ok) { const m = $("msg"); m.textContent = text; m.className = "msg " + (ok ? "ok" : "err"); }
 function fmt(n) {
@@ -134,6 +181,10 @@ function showStatus(st) {
   $("st-bytes").textContent = fmt(st.rx_bytes) + " / " + fmt(st.tx_bytes);
   $("st-conns").textContent = st.conns;
   $("st-listen").textContent = (st.listen || []).join("，") || "-";
+  const sc = $("st-sidecar");
+  sc.textContent = st.sidecar_error ? "错误：" + st.sidecar_error : (st.sidecar_file || "-");
+  sc.style.color = st.sidecar_error ? "#b91c1c" : "";
+  $("ra-urls").textContent = (st.admin_listen || []).join("，") || "-（连接后显示）";
   $("btn-connect").disabled = st.running;
   $("btn-disconnect").disabled = !st.running;
   showConsoles(st.consoles);
@@ -247,10 +298,17 @@ function fill(s) {
   $("acl-allow").value = s.acl_allow; $("acl-deny").value = s.acl_deny; $("auto").checked = s.auto_connect;
   $("consoles").textContent = "";
   for (const m of s.consoles || []) addConsoleRow(m);
-  updateAuthWarn();
+  $("ra-enable").checked = !!s.remote_admin; $("ra-port").value = s.remote_admin_port;
+  loadedWG = s.wg_config; loadedRemote = remoteSettingsKey();
+  updateAuthWarn(); updatePskHint();
 }
+function remoteSettingsKey() { return $("ra-enable").checked + ":" + $("ra-port").value; }
+// 只要有任何一行 PresharedKey = 值（包括 <unchanged>），就认为配置里有 PSK。
+function updatePskHint() { $("ra-nopsk").hidden = /^\s*presharedkey\s*=\s*\S/im.test($("wg").value); }
+$("wg").oninput = updatePskHint;
 function collect() {
   return {
+    remote_admin: $("ra-enable").checked, remote_admin_port: parseInt($("ra-port").value, 10) || 0,
     wg_config: $("wg").value, socks_port: parseInt($("socks-port").value, 10) || 0,
     http_port: parseInt($("http-port").value, 10) || 0, username: $("user").value, password: $("pass").value,
     acl_allow: $("acl-allow").value, acl_deny: $("acl-deny").value, auto_connect: $("auto").checked,
@@ -258,16 +316,65 @@ function collect() {
   };
 }
 async function poll() {
-  try { const d = await api("status"); showStatus(d.status); showLogs(d.logs); } catch (e) {}
+  if (reconnecting || !$("login").hidden) return;
+  try { const d = await api("status"); showStatus(d.status); showLogs(d.logs); }
+  catch (e) { if (e instanceof Unauthorized) showLogin(); }
 }
 async function act(fn, okText) {
   try { const r = await fn(); r.ok ? say(okText, true) : say(r.error, false); }
-  catch (e) { say("请求失败: " + e, false); }
+  catch (e) {
+    if (e instanceof Unauthorized) { showLogin(); return; }
+    if (remote) { reconnectWait(); return; }
+    say("请求失败: " + e, false);
+  }
   poll();
 }
-$("btn-save").onclick = () => act(() => api("save", "POST", collect()), "已保存");
+// 远程页面保存配置后，隧道会重建，当前请求会失败。每 2 秒轮询 api/status，最多 60 秒。
+async function reconnectWait() {
+  if (reconnecting) return;
+  reconnecting = true;
+  say("正在重连…", true);
+  const deadline = Date.now() + 60000;
+  try {
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 2000));
+      try {
+        const d = await api("status");
+        if (d && d.status) { reconnecting = false; await loadState(); say("已恢复连接", true); return; }
+      } catch (e) {
+        if (e instanceof Unauthorized) { reconnecting = false; showLogin(); return; }
+      }
+    }
+    say("60 秒内无法恢复连接。可能已失去远程访问，请联系现场处理。", false);
+  } finally { reconnecting = false; }
+}
+$("btn-save").onclick = () => {
+  if (remote && ($("wg").value !== loadedWG || remoteSettingsKey() !== loadedRemote) &&
+      !confirm("修改 WireGuard 配置或远程管理设置后，保存会重新连接，可能失去远程访问，只能请现场恢复。确定保存吗？")) return;
+  act(() => api("save", "POST", collect()), "已保存");
+};
 $("btn-connect").onclick = () => act(() => api("connect", "POST"), "已连接");
-$("btn-disconnect").onclick = () => act(() => api("disconnect", "POST"), "已断开");
+$("btn-disconnect").onclick = () => {
+  if (remote && !confirm("断开后会失去远程访问，只能请现场恢复。确定断开吗？")) return;
+  act(() => api("disconnect", "POST"), "已断开");
+};
+$("btn-logout").onclick = async () => {
+  try { await api("logout", "POST"); } catch (e) {}
+  showLogin();
+};
+$("btn-login").onclick = async () => {
+  const m = $("login-msg"); m.className = "msg err"; m.textContent = "";
+  try {
+    const r = await api("login", "POST", { psk: $("psk").value });
+    if (r.ok) { $("psk").value = ""; await start(); return; }
+    const code = r._http || 0;
+    m.textContent = r.error || "登录失败";
+    if (code === 401) m.textContent = "PresharedKey 不正确";
+    else if (code === 403) m.textContent = "没有权限登录：当前 WireGuard 配置没有 PresharedKey，或请求被拒绝";
+    else if (code === 429) m.textContent = "失败次数过多，已锁定 5 分钟，请稍后再试";
+  } catch (e) { $("login-msg").textContent = "请求失败: " + e; }
+};
+$("psk").onkeydown = e => { if (e.key === "Enter") $("btn-login").onclick(); };
 function updateAuthWarn() { $("noauth-warn").hidden = $("user").value !== "" || $("pass").value !== ""; }
 $("user").oninput = updateAuthWarn;
 $("pass").oninput = updateAuthWarn;
@@ -277,12 +384,38 @@ $("wg-file").onchange = e => {
   rd.onload = () => { $("wg").value = rd.result; say("已读取 " + f.name + "，点击保存生效", true); };
   rd.readAsText(f);
 };
-(async () => {
+async function loadState() {
   const d = await api("state");
   fill(d.settings); showStatus(d.status); showLogs(d.logs);
-  loadPorts(false);
   $("ver").textContent = d.version || "";
-  setInterval(poll, 2000);
+}
+function showLogin() {
+  $("app").hidden = true; $("login").hidden = false;
+  $("login-msg").textContent = "";
+  fetch("api/auth").then(r => r.json()).then(a => {
+    const ok = a.psk_available !== false;
+    $("login-form").hidden = !ok; $("login-nopsk").hidden = ok;
+  }).catch(() => {});
+}
+async function start() {
+  $("login").hidden = true; $("app").hidden = false;
+  $("remote-banner").hidden = !remote;
+  try { await loadState(); }
+  catch (e) { if (e instanceof Unauthorized) { showLogin(); return; } throw e; }
+  loadPorts(false);
+  if (!pollTimer) pollTimer = setInterval(poll, 2000);
+}
+(async () => {
+  // 远程管理页面有 api/auth；本机配置页没有（404）。
+  try {
+    const r = await fetch("api/auth");
+    if (r.ok) {
+      const a = await r.json();
+      remote = true;
+      if (!a.logged_in) { showLogin(); return; }
+    }
+  } catch (e) {}
+  await start();
 })();
 </script>
 </body>

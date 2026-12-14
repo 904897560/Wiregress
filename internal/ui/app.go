@@ -29,6 +29,23 @@ type App struct {
 
 	mu  sync.Mutex
 	set *config.Settings
+
+	// 同目录配置文件的状态：使用的文件名（不含目录）和全部无效时的错误。
+	sidecarFile, sidecarErr string
+}
+
+// SetSidecar 记录同目录配置文件的导入结果，供配置页状态区和托盘显示。
+func (a *App) SetSidecar(file, errMsg string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sidecarFile, a.sidecarErr = file, errMsg
+}
+
+// Sidecar 返回使用的同目录配置文件名和错误信息。
+func (a *App) Sidecar() (file, errMsg string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sidecarFile, a.sidecarErr
 }
 
 // NewApp 创建 App 并登记日志脱敏项。

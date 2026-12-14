@@ -18,6 +18,9 @@ import (
 const (
 	DefaultSocksPort = 1080
 	DefaultHTTPPort  = 8080
+
+	// DefaultRemoteAdminPort 是隧道内远程管理页面的默认端口。
+	DefaultRemoteAdminPort = 9090
 )
 
 // Console 映射的默认值和上限。
@@ -68,6 +71,12 @@ type Settings struct {
 	ACLDeny     []string
 	AutoConnect bool
 	Consoles    []ConsoleMapping
+
+	// RemoteAdmin 控制是否在隧道 IP 上提供远程管理页面；旧配置文件缺该字段时为 true。
+	RemoteAdmin     bool
+	RemoteAdminPort int
+	// SidecarHash 是最近一次导入的同目录配置文件内容的 SHA-256（hex）。
+	SidecarHash string
 }
 
 // file 是落盘格式。敏感字段是密文。
@@ -83,6 +92,10 @@ type file struct {
 	AutoConnect bool     `json:"auto_connect"`
 
 	Consoles []ConsoleMapping `json:"consoles"`
+
+	RemoteAdmin     *bool  `json:"remote_admin,omitempty"` // nil（旧配置）按 true 处理
+	RemoteAdminPort int    `json:"remote_admin_port,omitempty"`
+	SidecarHash     string `json:"sidecar_hash,omitempty"`
 }
 
 // DefaultPath 返回默认配置文件路径。
@@ -100,6 +113,9 @@ func Defaults() *Settings {
 		SocksPort:   DefaultSocksPort,
 		HTTPPort:    DefaultHTTPPort,
 		AutoConnect: true,
+
+		RemoteAdmin:     true,
+		RemoteAdminPort: DefaultRemoteAdminPort,
 	}
 }
 
@@ -133,6 +149,10 @@ func Load(path string) (*Settings, error) {
 		ACLDeny:     f.ACLDeny,
 		AutoConnect: f.AutoConnect,
 		Consoles:    f.Consoles, // 旧配置文件没有该字段时为空列表
+
+		RemoteAdmin:     f.RemoteAdmin == nil || *f.RemoteAdmin,
+		RemoteAdminPort: f.RemoteAdminPort,
+		SidecarHash:     f.SidecarHash,
 	}
 	for i := range s.Consoles {
 		s.Consoles[i].applyDefaults()
@@ -157,11 +177,15 @@ func Load(path string) (*Settings, error) {
 	if s.HTTPPort == 0 {
 		s.HTTPPort = DefaultHTTPPort
 	}
+	if s.RemoteAdminPort == 0 {
+		s.RemoteAdminPort = DefaultRemoteAdminPort
+	}
 	return s, nil
 }
 
 // Save 原子写入配置文件（权限 0600）。
 func (s *Settings) Save(path string) error {
+	remote := s.RemoteAdmin
 	f := file{
 		Version:     1,
 		SocksPort:   s.SocksPort,
@@ -171,6 +195,10 @@ func (s *Settings) Save(path string) error {
 		ACLDeny:     nonNil(s.ACLDeny),
 		AutoConnect: s.AutoConnect,
 		Consoles:    append([]ConsoleMapping{}, s.Consoles...),
+
+		RemoteAdmin:     &remote,
+		RemoteAdminPort: s.RemoteAdminPort,
+		SidecarHash:     s.SidecarHash,
 	}
 	var err error
 	if s.WGConfig != "" {
@@ -233,6 +261,9 @@ func (s *Settings) Validate() error {
 	if s.SocksPort == s.HTTPPort {
 		return errors.New("SOCKS5 与 HTTP 代理端口不能相同")
 	}
+	if err := s.validateRemoteAdmin(); err != nil {
+		return err
+	}
 	if (s.Username == "") != (s.Password == "") {
 		return errors.New("用户名和密码需同时填写或同时留空")
 	}
@@ -257,6 +288,26 @@ func (s *Settings) Validate() error {
 		}
 	}
 	return s.validateConsoles()
+}
+
+// validateRemoteAdmin 检查远程管理端口：范围，以及不与代理端口、任何 console 的 TCP 端口冲突
+// （已启用和未启用的 console 都检查）。
+func (s *Settings) validateRemoteAdmin() error {
+	if err := checkPort("远程管理端口", s.RemoteAdminPort); err != nil {
+		return err
+	}
+	if s.RemoteAdminPort == s.SocksPort {
+		return fmt.Errorf("远程管理端口 %d 与 SOCKS5 端口冲突", s.RemoteAdminPort)
+	}
+	if s.RemoteAdminPort == s.HTTPPort {
+		return fmt.Errorf("远程管理端口 %d 与 HTTP 代理端口冲突", s.RemoteAdminPort)
+	}
+	for i, m := range s.Consoles {
+		if m.TCPPort == s.RemoteAdminPort {
+			return fmt.Errorf("远程管理端口 %d 与 Console 映射 #%d 的 TCP 端口冲突", s.RemoteAdminPort, i+1)
+		}
+	}
+	return nil
 }
 
 // validateConsoles 检查所有映射（不论是否启用）。错误信息指出是第几条映射。

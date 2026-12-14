@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"strconv"
 	"sync"
@@ -30,6 +31,7 @@ type Status struct {
 	Conns         int
 	Listen        []string // 如 "10.8.0.2:1080 (SOCKS5)"
 	Consoles      []console.Status
+	AdminListen   []string // 远程管理页面地址，如 "http://10.8.0.4:9090/"
 }
 
 // Service 管理一次连接的完整生命周期。
@@ -40,17 +42,22 @@ type Service struct {
 	SerialOpener console.Opener
 	// SerialLister 列出系统串口，nil 表示真实实现（测试可替换）。
 	SerialLister console.Lister
+	// AdminHandler 是远程管理页面的处理器。remote_admin 开启且它非 nil 时，
+	// Start 会在隧道 IP 的 remote_admin_port 上提供它。
+	AdminHandler http.Handler
 
 	log   proxy.Logger
 	conns proxy.Counter
 
-	mu     sync.Mutex
-	tun    *tunnel.Tunnel
-	socks  *socks5.Server
-	httpd  *httpproxy.Server
-	hubs   []*console.Hub
-	listen []string
-	ls     []net.Listener
+	mu          sync.Mutex
+	tun         *tunnel.Tunnel
+	socks       *socks5.Server
+	httpd       *httpproxy.Server
+	admin       *http.Server
+	hubs        []*console.Hub
+	listen      []string
+	adminListen []string
+	ls          []net.Listener
 }
 
 // ListSerialPorts 列出系统串口，使用注入的 SerialLister（没有则用真实实现）。
@@ -102,7 +109,11 @@ func (s *Service) Start(ctx context.Context, set *config.Settings) error {
 	var ls []net.Listener
 	var desc []string
 	var hubs []*console.Hub
+	var admin *http.Server
 	fail := func(err error) error {
+		if admin != nil {
+			admin.Close()
+		}
 		for _, l := range ls {
 			l.Close()
 		}
@@ -170,10 +181,39 @@ func (s *Service) Start(ctx context.Context, set *config.Settings) error {
 		}
 	}
 
-	s.tun, s.socks, s.httpd, s.hubs, s.ls, s.listen = tun, socks, httpd, hubs, ls, desc
+	// 远程管理：只监听隧道 IP，不受出站 ACL 约束；认证由 AdminHandler 负责。
+	var adminDesc []string
+	if set.RemoteAdmin && s.AdminHandler != nil {
+		admin = &http.Server{
+			Handler:           s.AdminHandler,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+			MaxHeaderBytes:    64 << 10,
+		}
+		for _, ip := range cfg.ListenAddrs() {
+			gl, err := tnet.ListenTCP(&net.TCPAddr{IP: ip.AsSlice(), Port: set.RemoteAdminPort})
+			if err != nil {
+				return fail(fmt.Errorf("在隧道地址 %s:%d 监听远程管理失败: %w", ip, set.RemoteAdminPort, err))
+			}
+			ls = append(ls, gl)
+			adminDesc = append(adminDesc, "http://"+netip.AddrPortFrom(ip, uint16(set.RemoteAdminPort)).String()+"/")
+			go func() {
+				if err := admin.Serve(gl); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					proxy.Logf(s.log, "远程管理服务退出: %v", err)
+				}
+			}()
+		}
+	}
+
+	s.tun, s.socks, s.httpd, s.admin, s.hubs, s.ls, s.listen, s.adminListen = tun, socks, httpd, admin, hubs, ls, desc, adminDesc
 	proxy.Logf(s.log, "已连接，代理监听: %v", desc)
 	if len(consoleDesc) > 0 {
 		proxy.Logf(s.log, "Console 监听: %v", consoleDesc)
+	}
+	if len(adminDesc) > 0 {
+		proxy.Logf(s.log, "远程管理监听: %v", adminDesc)
 	}
 	return nil
 }
@@ -185,6 +225,9 @@ func (s *Service) Stop() {
 	if s.tun == nil {
 		return
 	}
+	if s.admin != nil {
+		s.admin.Close()
+	}
 	for _, l := range s.ls {
 		l.Close()
 	}
@@ -194,7 +237,7 @@ func (s *Service) Stop() {
 	s.socks.Close()
 	s.httpd.Close()
 	s.tun.Stop() // 关闭 netstack 会使其中所有连接失效
-	s.tun, s.socks, s.httpd, s.hubs, s.ls, s.listen = nil, nil, nil, nil, nil, nil
+	s.tun, s.socks, s.httpd, s.admin, s.hubs, s.ls, s.listen, s.adminListen = nil, nil, nil, nil, nil, nil, nil, nil
 	proxy.Logf(s.log, "已断开")
 }
 
@@ -218,6 +261,7 @@ func (s *Service) Status() Status {
 	tun := s.tun
 	listen := append([]string(nil), s.listen...)
 	hubs := append([]*console.Hub(nil), s.hubs...)
+	adminListen := append([]string(nil), s.adminListen...)
 	s.mu.Unlock()
 	if tun == nil {
 		return Status{}
@@ -235,6 +279,7 @@ func (s *Service) Status() Status {
 		Conns:         s.conns.Active(),
 		Listen:        listen,
 		Consoles:      consoles,
+		AdminListen:   adminListen,
 	}
 }
 

@@ -33,6 +33,11 @@ type Web struct {
 	ln    net.Listener
 	srv   *http.Server
 	host  string // 127.0.0.1:port
+
+	// 远程模式（见 NewRemoteWeb）：不带 token，要求登录；now 是可注入的时间来源。
+	remote bool
+	auth   *remoteAuth
+	now    func() time.Time
 }
 
 // NewWeb 创建配置页服务（尚未监听）。
@@ -41,7 +46,7 @@ func NewWeb(app *App) (*Web, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	return &Web{app: app, token: hex.EncodeToString(b)}, nil
+	return &Web{app: app, token: hex.EncodeToString(b), now: time.Now}, nil
 }
 
 // Start 开始监听。
@@ -80,6 +85,10 @@ func (w *Web) route(rw http.ResponseWriter, r *http.Request) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'")
 
+	if w.remote {
+		w.routeRemote(rw, r)
+		return
+	}
 	// 防 DNS rebinding：Host 必须就是我们监听的地址。
 	if r.Host != w.host {
 		http.Error(rw, "forbidden", http.StatusForbidden)
@@ -106,7 +115,11 @@ func (w *Web) route(rw http.ResponseWriter, r *http.Request) {
 		}
 		r.Body = http.MaxBytesReader(rw, r.Body, 1<<20)
 	}
+	w.dispatch(rw, r, sub)
+}
 
+// dispatch 处理已通过访问检查的请求，本机模式和远程模式共用。
+func (w *Web) dispatch(rw http.ResponseWriter, r *http.Request, sub string) {
 	switch {
 	case sub == "" && r.Method == http.MethodGet:
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -143,6 +156,10 @@ type settingsDTO struct {
 	AutoConnect bool   `json:"auto_connect"`
 
 	Consoles []config.ConsoleMapping `json:"consoles"`
+
+	RemoteAdmin     bool `json:"remote_admin"`
+	RemoteAdminPort int  `json:"remote_admin_port"`
+	HasPSK          bool `json:"has_psk"` // 只读：WireGuard 配置里是否有 PresharedKey
 }
 
 type consoleStatusDTO struct {
@@ -164,6 +181,10 @@ type statusDTO struct {
 	Conns     int                `json:"conns"`
 	Listen    []string           `json:"listen"`
 	Consoles  []consoleStatusDTO `json:"consoles"`
+
+	AdminListen  []string `json:"admin_listen"`  // 远程管理地址，如 http://10.8.0.4:9090/
+	SidecarFile  string   `json:"sidecar_file"`  // 使用的同目录配置文件名（不含目录）
+	SidecarError string   `json:"sidecar_error"` // 同目录配置文件全部无效时的错误
 }
 
 func consoleStatuses(st service.Status) []consoleStatusDTO {
@@ -180,14 +201,21 @@ func consoleStatuses(st service.Status) []consoleStatusDTO {
 func (w *Web) state(withSettings bool) map[string]any {
 	st := w.app.Svc.Status()
 	cs := Describe(st, time.Now())
+	sidecarFile, sidecarErr := w.app.Sidecar()
+	adminListen := st.AdminListen
+	if adminListen == nil {
+		adminListen = []string{}
+	}
 	out := map[string]any{
 		"status": statusDTO{
 			Running: cs.Running, Text: cs.Text, Handshake: cs.Last,
 			RxBytes: st.RxBytes, TxBytes: st.TxBytes, Conns: st.Conns, Listen: st.Listen,
-			Consoles: consoleStatuses(st),
+			Consoles:    consoleStatuses(st),
+			AdminListen: adminListen, SidecarFile: sidecarFile, SidecarError: sidecarErr,
 		},
 		"logs":    w.app.Log.Lines(200),
 		"version": version.String(),
+		"remote":  w.remote,
 	}
 	if withSettings {
 		s := w.app.Settings()
@@ -195,16 +223,24 @@ func (w *Web) state(withSettings bool) map[string]any {
 		if consoles == nil {
 			consoles = []config.ConsoleMapping{}
 		}
+		password := s.Password
+		if w.remote && password != "" {
+			password = wgconf.Unchanged // 远程页面不回显代理密码
+		}
 		out["settings"] = settingsDTO{
 			WGConfig:    wgconf.MaskSecrets(s.WGConfig),
 			SocksPort:   s.SocksPort,
 			HTTPPort:    s.HTTPPort,
 			Username:    s.Username,
-			Password:    s.Password,
+			Password:    password,
 			ACLAllow:    strings.Join(s.ACLAllow, "\n"),
 			ACLDeny:     strings.Join(s.ACLDeny, "\n"),
 			AutoConnect: s.AutoConnect,
 			Consoles:    consoles,
+
+			RemoteAdmin:     s.RemoteAdmin,
+			RemoteAdminPort: s.RemoteAdminPort,
+			HasPSK:          len(pskSet(s.WGConfig)) > 0,
 		}
 	}
 	return out
@@ -231,6 +267,13 @@ func (w *Web) handleSave(rw http.ResponseWriter, r *http.Request) {
 	}
 	s.SocksPort, s.HTTPPort = d.SocksPort, d.HTTPPort
 	s.Username, s.Password = strings.TrimSpace(d.Username), d.Password
+	if w.remote && d.Password == wgconf.Unchanged {
+		s.Password = old.Password // 远程页面回显的是占位符，原样提交表示沿用
+	}
+	s.RemoteAdmin = d.RemoteAdmin
+	if d.RemoteAdminPort != 0 { // 缺省（0）沿用原端口
+		s.RemoteAdminPort = d.RemoteAdminPort
+	}
 	s.ACLAllow, s.ACLDeny = splitLines(d.ACLAllow), splitLines(d.ACLDeny)
 	s.AutoConnect = d.AutoConnect
 	s.Consoles = make([]config.ConsoleMapping, 0, len(d.Consoles))

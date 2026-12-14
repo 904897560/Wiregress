@@ -2,6 +2,25 @@
 
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-14
+
+### 新增
+
+- 免配置分发：把 `wiregress.conf`（或 exe 同目录下其他有效的 `*.conf`）和 `wiregress.exe` 放在同一目录，双击即上线。查找顺序：先找 `wiregress.conf`（不区分大小写），没有时把所有 `*.conf` 按文件名排序，用第一个能通过解析的文件。文件内容的 SHA-256 记入 `config.json` 的 `sidecar_hash`：哈希变化才重新导入，哈希不变则不覆盖本机在配置页里做的修改。有有效文件时每次启动都自动连接（忽略"启动后自动连接"开关），GUI 首次运行也不再自动打开浏览器。程序不会删除或修改这个文件。
+- 所有候选文件都无效时：写日志，托盘菜单和提示里显示错误，配置页状态区显示 `sidecar_error`，其余按原逻辑启动。`api/status` 新增 `sidecar_file`（只含文件名）和 `sidecar_error`。
+- 远程管理：在隧道 IP 的 9090 端口（`remote_admin_port`）上提供与本机配置页相同的页面，默认开启（`remote_admin`，旧配置文件缺该字段时按开启处理）。只监听隧道 IP，不受出站 ACL 约束。`api/status` 新增 `admin_listen`，托盘菜单显示远程管理地址。
+- 远程管理认证：用 WireGuard 配置中任意一个 `[Peer]` 的 `PresharedKey` 登录（常数时间比较）。会话为 32 字节随机 cookie（`HttpOnly; SameSite=Strict`），空闲 12 小时失效，PresharedKey 集合变化后全部失效。同一远端 IP 一分钟内失败 5 次后锁定 5 分钟（锁定期间返回 429）。校验 `Host`（必须等于请求到达的本地地址）和 `Origin`，POST 只接受 JSON。登录、失败、锁定、登出和每个修改类请求都记入日志，不记录 PresharedKey 和请求体。远程页面回显的密钥和代理密码显示为 `<unchanged>`。配置里没有任何 PresharedKey 时无法登录，页面给出提示。
+- 页面：远程模式下有登录界面、常驻警告横幅、"退出登录"按钮；断开或修改 WireGuard 配置前需确认；保存触发重连时显示"正在重连…"并每 2 秒轮询状态，最多 60 秒。本机页面新增"远程管理"区块（开关、端口、访问地址、是否有 PresharedKey），状态区显示同目录配置文件和错误。`api/state` 新增 `remote` 字段。
+- `service.Service` 新增可注入的 `AdminHandler`；`Status` 新增 `AdminListen`。
+
+### 已知限制
+
+- 远程管理是隧道内的明文 HTTP，没有 TLS；拿到 `wiregress.conf` 的人知道 PresharedKey，也能登录远程管理。
+- 只要存在名为 `wiregress.conf` 的文件，就只使用它；它无效时报错，不会退回到其他 `*.conf`。
+- 托盘（`systray`）不支持气泡通知，同目录配置文件无效时只在菜单行和托盘提示里显示。
+- 登录限速和会话只保存在内存里，重启程序后清空。
+- Windows 专有部分（托盘菜单新增行等）只经过交叉编译和 `go vet`，尚未在真实 Windows 上运行。
+
 ## [0.2.0] - 2026-12-14
 
 ### 新增

@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +20,15 @@ func RunTray(app *App, web *Web) error {
 	return nil
 }
 
+// truncate 把 s 截成最多 n 个字符，超出时以 … 结尾。
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
 func onReady(app *App, web *Web) {
 	var connected atomic.Bool // 当前托盘图标是否为已连接；refresh 会被多个 goroutine 调用
 	systray.SetIcon(iconOff)
@@ -32,6 +42,12 @@ func onReady(app *App, web *Web) {
 	mState.Disable()
 	mHS := systray.AddMenuItem("最近握手：无", "")
 	mHS.Disable()
+	mAdmin := systray.AddMenuItem("远程管理：", "") // 连接后才显示
+	mAdmin.Disable()
+	mAdmin.Hide()
+	mSidecar := systray.AddMenuItem("配置文件错误", "") // 同目录配置文件全部无效时显示
+	mSidecar.Disable()
+	mSidecar.Hide()
 	systray.AddSeparator()
 	mToggle := systray.AddMenuItem("连接", "连接或断开 WireGuard")
 	mOpen := systray.AddMenuItem("打开配置", "在浏览器中打开配置页")
@@ -44,7 +60,22 @@ func onReady(app *App, web *Web) {
 		cs := Describe(st, time.Now())
 		mState.SetTitle("状态：" + cs.Text)
 		mHS.SetTitle("最近握手：" + cs.Last)
-		systray.SetTooltip(title + " - " + cs.Text)
+		tip := title + " - " + cs.Text
+		if len(st.AdminListen) > 0 {
+			mAdmin.SetTitle("远程管理：" + strings.Join(st.AdminListen, " "))
+			mAdmin.Show()
+		} else {
+			mAdmin.Hide()
+		}
+		if _, serr := app.Sidecar(); serr != "" {
+			// systray 不支持气泡通知，错误显示在菜单行和托盘提示里。
+			mSidecar.SetTitle("配置文件错误：" + truncate(serr, 60))
+			mSidecar.Show()
+			tip += "（同目录配置文件无效）"
+		} else {
+			mSidecar.Hide()
+		}
+		systray.SetTooltip(tip)
 		if connected.Swap(cs.Handshake) != cs.Handshake { // 状态变化时才切换图标
 			systray.SetIcon(trayIcon(cs))
 		}

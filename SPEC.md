@@ -30,7 +30,15 @@ VPN 内其他 client 通过代理，以 Windows 本机网络作为出口访问�
     - 会话：每个映射一个 Hub，第一个连接时打开 COM 口，最后一个断开后关闭；串口输出广播给所有连接，所有连接的输入写入串口；新连接先收协商字节，再收最近 4 KiB 回放和一行在线人数提示；每个连接有 256 块的有界发送队列，满了就断开该连接；打开失败或串口读出错时通知并断开连接，之后的新连接重新尝试打开。`IAC BRK` 触发 250 ms 的 break；输入方向过滤 IAC 命令和子协商，`CR NUL` 还原为 CR，`IAC IAC` 还原为 0xFF，输出方向 0xFF 转义。
     - console 不受出站 ACL 约束，不做认证；多人同时连接时输入会互相干扰。不支持流控（RTS/CTS、XON/XOFF），不实现 RFC2217。
     - 配置页：`GET api/serial-ports` 列出 COM 口；"Console 映射" 区块编辑映射；状态区显示监听地址、COM 口是否打开、在线人数、收发字节和最近错误；`api/status` 含 `consoles`。
-14. 不做：UDP ASSOCIATE、IPv6 隧道地址可选支持、RFC2217、串口流控
+14. 同目录配置（sidecar）：`config.ImportSidecar(exeDir, settings)`。先找 exeDir 下的 `wiregress.conf`（不区分大小写）；没有时把所有 `*.conf`（不区分大小写，不递归）按文件名排序，用第一个能通过 `wgconf.Parse` 的文件；存在 `wiregress.conf` 时只用它，它无效即报错。去掉 UTF-8 BOM，CRLF 正常处理。文件内容 SHA-256 与 `config.json` 的 `sidecar_hash` 不同才写入 WGConfig 并更新哈希（由调用方保存）；相同则不覆盖。全部无效时返回错误，Settings 不变。不删除、不修改文件。`cmd/wiregress`、`cmd/wiregress-cli`（未指定 `-config` 时）用 `os.Executable()` 解析符号链接后的目录调用它。有有效文件时每次启动自动连接，忽略 AutoConnect，GUI 首次运行不打开浏览器。全部无效时日志、托盘提示/菜单行、`api/status` 的 `sidecar_error` 都体现，然后按原逻辑启动。`api/status` 另有 `sidecar_file`（仅文件名）。
+15. 远程管理：配置 `remote_admin`（默认 true，旧配置缺字段按 true）和 `remote_admin_port`（默认 9090），端口 1–65535，不能与 SOCKS、HTTP 或任何 console 的 TCP 端口（含未启用的）冲突。`service.Service.AdminHandler`（`http.Handler`）非 nil 且 `remote_admin` 为 true 时，`Start` 通过 `tnet.ListenTCP` 只在隧道 IP 上监听，用带超时的 `http.Server` 提供；失败时整体回滚，`Stop` 关闭；不受出站 ACL 约束。`Status.AdminListen` 列出地址，如 `http://10.8.0.4:9090/`。
+    - `ui.NewRemoteWeb(app).Handler()` 提供远程模式：路径不带 token（`/`、`/api/...`、`/favicon.png`）；Host 必须等于请求实际到达的本地地址（`http.LocalAddrContextKey`），否则 403；POST 必须是 `application/json`（否则 415）且带与 Host 相同的 `Origin`（否则 403）；未登录只开放 `GET /`、`POST api/login`、`GET favicon.png`、`GET api/auth`（返回 `{"logged_in":bool,"psk_available":bool}`），其余 401。
+    - 凭据是当前 WGConfig 中任意一个 `[Peer]` 的 PresharedKey：输入去空白后 base64 解码为 32 字节，与每个 PSK 做 `subtle.ConstantTimeCompare`，遍历全部不提前退出。没有任何 PSK 时 `api/login` 返回 403，`psk_available` 为 false，首页提示"当前 WireGuard 配置没有 PresharedKey，无法远程登录"，并记一条日志。
+    - 会话：登录成功生成 32 字节随机值（hex）作为 cookie `wiregress_session`（`HttpOnly; SameSite=Strict; Path=/`，无 Secure），服务端内存保存，空闲 12 小时过期，每次有效请求刷新；`POST api/logout` 删除会话。时间来源可注入。PSK 集合变化（本机或远程保存后）时清空所有会话。
+    - 限速：按远端 IP，一分钟内失败 5 次后锁定 5 分钟，锁定期间 `api/login` 返回 429（密码正确也一样），成功登录清零失败计数。
+    - 日志记录登录成功、失败、锁定、登出和每个修改类 POST 的远端地址与接口名，不记录 PSK 和请求体。`api/state` 有 `remote` 字段；远程模式下密钥和代理密码显示为 `<unchanged>`。本机配置页仍是 127.0.0.1 + token，不需要登录。
+    - 页面（本机和远程共用 `index.html`）：远程模式有登录界面、常驻警告横幅、退出登录按钮，断开或修改 WireGuard 配置前 `confirm`，保存触发重连时显示"正在重连…"并每 2 秒轮询 `api/status`（最多 60 秒）；本机页面有"远程管理"区块和 sidecar 状态显示。
+16. 不做：UDP ASSOCIATE、IPv6 隧道地址可选支持、RFC2217、串口流控、远程管理的 TLS
 
 ## 代码结构建议
 - `internal/wgconf` 解析 wg-quick 配置（带单元测试）
@@ -46,5 +54,6 @@ VPN 内其他 client 通过代理，以 Windows 本机网络作为出口访问�
 - 交叉编译出 `dist/wiregress.exe`（windows/amd64），并且 `cmd/wiregress-cli` 能在 darwin 上编译
 - 集成测试：在同一进程里起两个 wireguard-go netstack 设备互为 peer（走 127.0.0.1 UDP），从对端 netstack 通过 SOCKS5 和 HTTP CONNECT 访问一个本地 httptest 服务器，验证认证成功和失败两种情况、不认证模式能连通，以及 ACL 拒绝 loopback 的情况（测试里通过配置显式放行 httptest 地址）
 - 集成测试 `TestEndToEnd` 含 console 子测试：通过 netstack 隧道连接 console 端口（底层是假串口），验证协商字节、双向数据、两个客户端共享会话；`./internal/console` 和 `./internal/service` 用 `-race` 跑一遍
+- 同目录配置和远程管理的测试：sidecar（优先级、跳过无效文件、哈希不变不覆盖、内容变化重导入、全部无效 Settings 不变、BOM/CRLF）；config 的 `remote_admin` 默认值、旧配置兼容和端口冲突；认证（任一 peer 的 PSK 登录、错误 PSK、第 6 次 429、锁定期内正确密码也 429、无 PSK 时 403、未登录 401、会话过期、PSK 变化后会话失效、Origin/Host 校验、本机模式仍需 token、state 不回显密钥）；`TestEndToEnd` 新增远程管理子测试，`internal/ui` 的 `TestRemoteAdminOverTunnel` 经隧道走完 未登录 401、登录、改 ACL、读回；`./internal/service` 和 `./internal/ui` 用 `-race` 跑一遍
 - `GOOS=windows CGO_ENABLED=0 go vet ./...`、`gofmt -l` 无输出、`make release` 通过
 - README.md（英文）和 README-CN.md（中文）：构建方法、使用步骤、中转服务器侧配置示例（peer AllowedIPs、DOCKER-USER 放行、MASQUERADE 可选）、client 使用 socks5h:// 的示例、安全提示
