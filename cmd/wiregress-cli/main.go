@@ -124,7 +124,10 @@ func run() error {
 	logger := log.New(redactedTee{w: logw, out: os.Stderr}, "", log.LstdFlags)
 
 	svc := service.New(logger)
+	exeDir, _ := config.ExeDir() // 失败时为空：FTP 不隐藏 .conf，且必须显式设置根目录
+	svc.ExeDir = exeDir
 	app := ui.NewApp(svc, logw, logger, *cfgPath, set)
+	app.ExeDir = exeDir
 	if sidecar.Found {
 		app.SetSidecar(filepath.Base(sidecar.Path), "")
 	} else if sidecarErr != nil {
@@ -164,6 +167,9 @@ func run() error {
 	fmt.Fprintf(os.Stderr, "监听: %v\n", svc.Status().Listen)
 	if a := svc.Status().AdminListen; len(a) > 0 {
 		fmt.Fprintf(os.Stderr, "远程管理: %v\n", a)
+	}
+	if f := svc.Status().FTP.Listen; len(f) > 0 {
+		fmt.Fprintf(os.Stderr, "FTP: %v\n", f)
 	}
 	fmt.Fprintln(os.Stderr, "按 Ctrl+C 退出")
 

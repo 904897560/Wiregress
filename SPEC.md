@@ -40,13 +40,20 @@ VPN 内其他 client 通过代理，以 Windows 本机网络作为出口访问�
     - 页面（本机和远程共用 `index.html`）：远程模式有登录界面、常驻警告横幅、退出登录按钮，断开或修改 WireGuard 配置前 `confirm`，保存触发重连时显示"正在重连…"并每 2 秒轮询 `api/status`（最多 60 秒）；本机页面有"远程管理"区块和 sidecar 状态显示。
     - 保存时按需热更新（`Service.Apply`，`App.Save` 返回 `(reconnected, err)`，`api/save` 响应带 `reconnected`）：运行中保存时 WGConfig（去 BOM、统一换行、去首尾空白后比较）变化才 Stop+Start 重连；否则按组件更新。ACL（`acl.Dialer.SetACL`，atomic）和代理认证（`SetCredentials`，读写锁）原地替换，只影响新连接；SOCKS/HTTP 端口变化只重建对应监听器，已建立的连接继续；Console 映射以全部字段为键，完全相同的保留 Hub 和会话，TCP 端口相同而其他字段变化的保留监听器、换新 Hub 并断开旧会话，被删除、停用或改了 TCP 端口的关闭监听器和 Hub，被断开的会话收到 `\r\nWiregress: 映射配置已修改，连接已断开\r\n`；远程管理端口或开关变化时在新端口用新的 http.Server 监听，旧服务器在提交后 Shutdown（远程会话由 ui 保存，不受影响）。顺序：先打开所有新监听器，全部成功后才关闭旧监听器并切换（netstack 不允许在仍有连接的端口上重新绑定，所以不能先关后开）；任何新监听器失败时关闭本次新开的，恢复 ACL 和认证，返回错误，已应用设置不变。新端口是本次保存正在释放的旧端口时拒绝（提示分两次保存）。Apply、Start、Stop 互斥，Status 看不到半更新状态。日志记录每项变化（"已热更新: SOCKS 端口 1080→1081、ACL、…"），不含密码。配置先写盘，Apply 失败时错误为"已保存，但应用失败: …"。
     - 页面：`reconnected=false` 时提示"已保存，已应用（未重连）"且不轮询重连；`reconnected=true` 沿用原逻辑。远程页面只在 WireGuard 配置有改动时弹出重连确认；修改远程管理端口或关闭远程管理前 `confirm`，端口修改成功后显示新地址链接。
-16. 不做：UDP ASSOCIATE、IPv6 隧道地址可选支持、RFC2217、串口流控、远程管理的 TLS
+16. 本机网卡信息：`internal/netinfo`，`Interface{Name, Description, MAC, Status("up"/"down"/"other"), SpeedBps, MTU, DHCP, Addrs(CIDR), Gateways, DNS, Loopback, Virtual}` 和 `List()`。Windows 用 `golang.org/x/sys/windows.GetAdaptersAddresses`（`AF_UNSPEC`，`GAA_FLAG_INCLUDE_GATEWAYS`）；非 Windows 用 `net.Interfaces`，网关、DNS、DHCP 留空（build tag 隔离，`CGO_ENABLED=0` 可构建）。排序：Up 在前，然后按名称。`GET api/interfaces` 返回 `{"interfaces":[...]}`，出错时 200 加 `error`；远程模式需要登录（未登录 401）；`App.NetLister` 可注入假实现。配置页"本机网卡"卡片默认折叠，展开时才请求，带"刷新"按钮和"显示环回和虚拟接口"复选框（默认隐藏 Loopback 和 Virtual）。
+17. FTP 服务器：配置 `ftp` 段（`enabled` 默认 false、`port` 默认 21、`listen` 默认 `["tunnel"]`、`root` 空为 exe 目录、`read_only`、`passive_ports` 如 `50000-50100`，旧配置缺字段填默认值）。校验：`port` 1–65535，`listen` 非空、每项为 `tunnel` 或 IP 字面量且不重复，被动范围 `a-b`（1024 ≤ a ≤ b ≤ 65535，b-a ≤ 1000）且不含控制端口，这些格式类字段始终检查；enabled 时再检查（listen 含 `tunnel`）端口不与 SOCKS、HTTP、任何 console TCP 端口、`remote_admin_port` 冲突、被动范围不与它们重叠，以及 `root` 非空时必须是已存在的目录。`internal/ftpd` 自己实现，不引第三方库：`Server{Root, ReadOnly, HiddenDir, PassiveMin, PassiveMax, MaxConns(20), IdleTimeout(5min), Log}`，`Serve(l, nw Network)`，`Network{Listen, Dial}`（隧道用 netstack，本机地址用系统网络；PASV/EPSV 的数据监听在控制连接的本地 IP 上经同一个 Network 打开），`Close()`，`Status()`。
+    - 登录：USER 为 `anonymous` 或 `ftp`（不区分大小写）才 331，PASS 任意；其他用户 530；未登录时除 USER/PASS/QUIT/FEAT/SYST/OPTS/NOOP 外返回 530。命令：USER PASS SYST FEAT OPTS PWD/XPWD CWD/XCWD CDUP TYPE MODE STRU PASV EPSV PORT EPRT LIST NLST MLSD MLST RETR STOR APPE REST SIZE MDTM DELE MKD/XMKD RMD/XRMD RNFR RNTO NOOP QUIT ABOR；其他 502。文件名 UTF-8，LIST 为 Unix `ls -l` 风格，MLSD/MLST 按 RFC 3659，TYPE A 不转换换行。REST 支持下载和上传（STOR 从偏移处写入，不截断）。
+    - 安全：所有文件操作经 `os.OpenRoot(Root)` 得到的 `*os.Root`，路径先按 `/` 为根做 `path.Clean`，`../`、绝对路径和符号链接都不能逃出根目录。HiddenDir（exe 目录）里以 `.conf` 结尾（不区分大小写）的文件不出现在 LIST/NLST/MLSD，RETR/STOR/APPE/DELE/RNFR/RNTO/SIZE/MDTM/MLST 返回 550；目录用 `os.SameFile` 判断（不受符号链接、大小写影响），指向该目录里 `.conf` 的符号链接和硬链接同样 550。只读模式下 STOR/APPE/DELE/MKD/RMD/RNFR/RNTO 返回 550。PORT/EPRT 的目标 IP 必须等于控制连接的对端 IP，端口不小于 1024；被动数据连接的对端 IP 也必须等于控制连接的对端 IP。超过 MaxConns 回 421 并关闭；控制连接空闲超时（传输中不算）；数据连接等待 30 秒。日志记录登录、下载、上传（含字节数）、删除、改名、建删目录，带远端地址和路径。ABOR 中止当前传输（426 然后 226）。
+    - 生命周期（`internal/service`）：`Start` 在 FTP enabled 时按 `listen` 打开监听（`tunnel` 为每个隧道 IP 上的 `ListenTCP`，其他地址为系统 `net.Listen`），任何一个失败整体回滚；`Stop` 关闭 FTP。`Service.ExeDir`（main 设置）既是默认根目录，也是 HiddenDir。`Apply`：FTP 设置变化时不重连隧道；监听集合（按"类型+地址+端口"为键）不变时就地 `Server.Update` 根目录、只读、被动范围（新会话生效）；否则只打开新增的监听器，全部成功后才关闭多余的并更新，失败时关闭新开的、保持旧的；enabled 变为 false 时关闭 Server 和所有监听。`Status.FTP{Listen, Conns, LastError}`。FTP 不受出站 ACL 约束，不认证，只在服务运行时可用。
+    - 页面："FTP 服务"区块（开关、端口、监听地址复选框、根目录（占位文字为 `api/state` 的 `exe_dir`）、只读、被动端口范围）和状态区的 FTP 监听、连接数、错误；`api/save` 的 `ftp` 字段缺省时沿用原设置。
+18. 不做：UDP ASSOCIATE、IPv6 隧道地址可选支持、RFC2217、串口流控、远程管理的 TLS、FTPS/SFTP、FTP 用户与权限
 
 ## 代码结构建议
 - `internal/wgconf` 解析 wg-quick 配置（带单元测试）
 - `internal/tunnel` 管理 wireguard-go 加 netstack 的生命周期和状态
 - `internal/proxy/socks5`、`internal/proxy/httpproxy`、`internal/acl`（带单元测试）
 - `internal/console`（串口到 Telnet 的映射，带单元测试；用假串口测试）
+- `internal/ftpd`（匿名 FTP 服务器，带协议测试）、`internal/netinfo`（本机网卡信息）
 - `internal/ui`（托盘与配置页，平台相关代码用 build tag 分开）
 - `cmd/wiregress/main.go`
 - 另加 `cmd/wiregress-cli`：无 GUI 版本，用于 macOS/Linux 下测试（读取配置文件并启动）

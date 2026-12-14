@@ -32,7 +32,7 @@ Both the VPN client and Wiregress connect **out** to the relay server, so the si
 
 ## Download
 
-Download `wiregress-<version>-windows-amd64.zip` from [Releases](https://github.com/904897560/Wiregress/releases), unzip it, and run `wiregress.exe`. No installation or administrator rights needed. The current version is 0.3.0. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
+Download `wiregress-<version>-windows-amd64.zip` from [Releases](https://github.com/904897560/Wiregress/releases), unzip it, and run `wiregress.exe`. No installation or administrator rights needed. The current version is 0.4.0. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
 
 ## Typical scenario: a second-line engineer accessing an on-site management network remotely
 
@@ -193,6 +193,51 @@ Once connected, Wiregress also serves the same config page on the tunnel IP, so 
 - Disconnecting, or saving a changed WireGuard config, can cut your own access, and only someone on site can bring it back. The page shows a permanent warning and asks for confirmation. Only a WireGuard config change reconnects and shows the reconnect confirmation. After a save that reconnects, the page shows "正在重连…" (reconnecting) and polls every 2 seconds for up to 60 seconds. Changing the proxy, ACL or authentication does not reconnect and does not affect established connections.
 - Changing the remote admin port or turning remote admin off asks for confirmation first ("the current remote page will become unreachable"; after turning it off, only someone on site can restore it). After a successful port change the page shows a link to the new address.
 
+## Local network interface information
+
+The config page (local and remote) has a card named "本机网卡" (Local network interfaces) that lists the NICs of the Windows machine, so a remote engineer can check the on-site network. It is collapsed by default and loads only when you click the title; it has a "刷新" (Refresh) button. Each interface gets one row: a status dot (green for up, grey otherwise), the name (the description as secondary text), addresses (CIDR), gateways, DNS servers, DHCP yes/no, MAC, link speed (Mbps/Gbps) and MTU. Loopback and virtual interfaces (tunnels, Hyper-V, VMware, TAP/Wintun and so on) are hidden unless you tick "显示环回和虚拟接口" (Show loopback and virtual interfaces).
+
+- API: `GET api/interfaces` returns `{"interfaces":[...]}`. If reading fails it still returns 200 with an `error` field. The remote page needs a login first (401 otherwise).
+- On Windows everything comes from `GetAdaptersAddresses`. On macOS and Linux (`wiregress-cli`) only the basic fields are filled in; gateways, DNS and DHCP are empty.
+- The same data feeds the listen address picker of the FTP server: it lists each interface's IPv4 and IPv6 addresses, grouped by interface.
+
+## FTP server
+
+Wiregress has a built-in anonymous FTP server (written from scratch, no third-party library) for moving files through the tunnel: the second-line engineer puts firmware in a folder on the on-site Windows machine and the switch, router or AP pulls it with its own FTP client. Or the other way round: a device pushes its config or logs to this machine and the remote side picks them up.
+
+- Turn it on in the "FTP 服务" (FTP service) section of the config page. It is off by default (`ftp.enabled`). Settings live in the `ftp` section of `config.json`: `enabled`, `port` (default 21), `listen`, `root`, `read_only`, `passive_ports`.
+- **Listen addresses** (`listen`, default `["tunnel"]`): `tunnel` means every tunnel IP. You can also give local IPv4/IPv6 addresses, or `0.0.0.0` / `::`. The page shows check boxes for the tunnel IP and for each interface's addresses (from the interface card). Listening on a local address (reachable from the LAN) may make the Windows firewall pop up a prompt.
+- **Root directory** (`root`): empty means the folder the exe is in. Everything is confined to the root: `../`, absolute paths and symbolic links cannot escape it (implemented with `os.OpenRoot`).
+- **`.conf` files are hidden**: in the exe's folder, files whose names end in `.conf` (case-insensitive) do not appear in `LIST`/`NLST`/`MLSD`, and downloading, uploading, deleting, renaming, `SIZE`, `MDTM` and `MLST` on them all return 550. The `wiregress.conf` used for zero-config distribution contains a private key and cannot be fetched over FTP. `.conf` files in subfolders are not affected. If you point the root somewhere else, only the exe's folder is hidden.
+- **Read-only** (`read_only`): `STOR`, `APPE`, `DELE`, `MKD`, `RMD`, `RNFR` and `RNTO` return 550.
+- **Passive ports** (`passive_ports`, for example `50000-50100`): passive data connections pick a random free port in this range. The range can hold at most 1001 ports and must not contain the FTP port. Leave it empty to let the system choose. Data connections use the same network as the control connection, so with a tunnel listener the data connection is inside the tunnel too.
+- Protocol: `USER` (`anonymous` or `ftp`; any other user gets 530), `PASS` (anything), `PWD`, `CWD`, `CDUP`, `TYPE`, `PASV`, `EPSV`, `PORT`, `EPRT`, `LIST`, `NLST`, `MLSD`, `MLST`, `RETR`, `STOR`, `APPE`, `REST` (resume works for both downloads and uploads), `SIZE`, `MDTM`, `DELE`, `MKD`, `RMD`, `RNFR`/`RNTO`, `ABOR`, `FEAT`, `OPTS UTF8 ON` and so on. File names are always UTF-8. `LIST` uses the Unix `ls -l` style, which the Windows client and most device clients understand. `TYPE A` does no newline conversion.
+- Limits: at most 20 simultaneous connections (the next gets 421); a control connection idle for 5 minutes is closed (time spent in a transfer does not count); the server waits 30 seconds for a data connection; the target of `PORT`/`EPRT` must be the control connection's peer address and the port must be at least 1024. Logins, downloads, uploads (with byte counts), deletes, renames and directory creation/removal are logged with the remote address and the path.
+- The Status area of the config page shows the FTP listen addresses, the connection count and the last error (`ftp_listen`, `ftp_conns`, `ftp_error` in `api/status`).
+- Hot apply on save: changing only the root, read-only or passive ports updates the server in place (new sessions use the new values, no listener is reopened). Changing the port or listen addresses opens only the new listeners and closes the ones no longer needed after that succeeds. The tunnel is not reconnected (`reconnected=false`).
+- FTP is not subject to the outbound ACL and has no authentication. **FTP is only available while the service is running (connected)**: it stops when Wiregress disconnects, including the listeners on local addresses.
+
+Examples:
+
+```bash
+# A switch pulls firmware from the Wiregress machine (tunnel IP 10.8.0.4, firmware in the exe's folder)
+switch# copy ftp://10.8.0.4/firmware.bin flash:
+
+# From the remote side with a command-line client: user anonymous, any password
+ftp 10.8.0.4
+ftp> binary
+ftp> get firmware.bin
+ftp> put switch-backup.cfg
+```
+
+Things to know:
+
+- **It is anonymous and read-write by default.** Any host that can reach a listen address can download, upload and delete files. If you only need downloads, tick read-only ("只读"). Listening on `0.0.0.0` or a local interface address exposes the folder to the whole LAN.
+- **Plain FTP.** The user name, data and file names are not encrypted. Inside the tunnel WireGuard protects them; on a local interface address nothing does.
+- **Windows firewall**: the first listener on a local interface address may trigger the Windows firewall prompt. Listening on the tunnel IP only normally does not.
+- **Passive ports**: if a relay server's firewall sits between the client and Wiregress (for example the client is on the other side of the relay and reaches Wiregress through forwarding), open the FTP control port and the passive port range there. This is why you should set `passive_ports` explicitly instead of relying on random system ports.
+- Hiding only applies to the exe's folder: a `.conf` in some other folder that you use as the root is visible.
+
 ## Relay server configuration example
 
 Assume the relay server's `wg0` address is `10.8.0.1/24`, Wiregress on Windows is `10.8.0.2`, and there is another client at `10.8.0.3`.
@@ -314,6 +359,8 @@ internal/tunnel     wireguard-go + netstack lifecycle and state
 internal/proxy      Shared helpers; the two proxies in socks5/ and httpproxy/
 internal/acl        Outbound ACL and a Dialer that applies the checks
 internal/console    COM port to Telnet mapping (Telnet negotiation, shared sessions, serial port listing)
+internal/ftpd       anonymous FTP server (confined to the root with os.Root, .conf hiding)
+internal/netinfo    local network interface information (GetAdaptersAddresses on Windows)
 internal/service    Combines the tunnel with the proxies and console mappings; includes end-to-end integration tests
 internal/config     config.json read/write (encrypted)
 internal/logx       Rotation, redaction, in-memory ring buffer
@@ -333,6 +380,7 @@ internal/ui         Config page (HTTP) and tray (Windows only)
 - Protections of the config page: it listens only on `127.0.0.1`, the URL contains a 192-bit random token, `Host` is checked (against DNS rebinding), and write operations require `application/json` and check `Origin` (against CSRF). Other users on the same machine may still see the URL through the process list or browser history, so be careful on multi-user machines.
 - The private key is bound to the current Windows user through DPAPI, but a malicious program running as the same user can decrypt it as well.
 - **A `wiregress.conf` file contains the private key in plain text.** Send it only to people you trust, and delete the copies when the job is done.
+- **FTP is anonymous and plain text, and read-write by default.** Any host that can reach a listen address can upload to and delete from the root folder, and the ACL does not apply. Tick read-only ("只读") if you only need downloads, and avoid listening on `0.0.0.0` or local interface addresses unless you have to.
 - **Anyone who has the conf file also knows the PresharedKey, so they can log in to remote administration too** (when the config has a PresharedKey and the remote side can reach port 9090 through the tunnel).
 - Remote administration gives full control over Wiregress. On the relay server, use the firewall to allow only the second-line engineers' addresses to reach port 9090 on the Wiregress tunnel IP.
 - **Remote administration is plain HTTP inside the tunnel, with no TLS.** The WireGuard tunnel encrypts it on the wire, but the relay server and anyone on the VPN who can read the traffic at the tunnel endpoints are trusted.
@@ -348,6 +396,8 @@ internal/ui         Config page (HTTP) and tray (Windows only)
 - Console over Telnet: no flow control (RTS/CTS, XON/XOFF), and no RFC 2217, so the remote side cannot change the serial parameters. Several people connected at once share one session, so their input interferes.
 - The real serial port has only been tested against fake serial ports so far. It has not been verified on a real Windows machine with real hardware.
 - Zero-config distribution: when `wiregress.conf` exists it is the only file used, and if it is invalid there is no fallback to other `.conf` files. A hash that has not changed never overwrites local edits.
+- FTP: plain anonymous FTP only, no FTPS/SFTP, no users or permissions. `PASV` works for IPv4 control connections only (use `EPSV` on IPv6). Uploads write straight to the target file with no temporary file, so an interrupted transfer leaves a partial file. `.conf` hiding only applies to the exe's folder. When re-enabling FTP, or going back to a tunnel port that was just closed, netstack may refuse to listen because the port still has old connections; save again a little later.
+- Local interface information: on non-Windows only the basic fields exist (no gateways, DNS or DHCP). "Virtual" is a guess from the interface type and keywords in the name or description, so it can be wrong.
 - Remote administration: HTTP only, no TLS. Sessions and login rate-limit counters live in memory and are cleared when the program restarts. It cannot be used when the WireGuard config has no PresharedKey.
 - The tray shows a sidecar error only as a menu row and tooltip, because the tray library has no balloon notifications. The new tray rows have been cross-compiled and vetted, but not run on a real Windows machine.
 

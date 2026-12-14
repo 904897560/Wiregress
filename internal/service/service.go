@@ -40,6 +40,14 @@ type Status struct {
 	Listen        []string // 如 "10.8.0.2:1080 (SOCKS5)"
 	Consoles      []console.Status
 	AdminListen   []string // 远程管理页面地址，如 "http://10.8.0.4:9090/"
+	FTP           FTPStatus
+}
+
+// FTPStatus 是 FTP 服务器的运行状态。
+type FTPStatus struct {
+	Listen    []string // 如 "10.8.0.2:21 (FTP)"
+	Conns     int
+	LastError string // 最近一次 FTP 监听或热更新失败的原因
 }
 
 // listener 是 Service 持有的一个监听器；关闭它不影响已经接受的连接。
@@ -87,6 +95,9 @@ type Service struct {
 	// AdminHandler 是远程管理页面的处理器。remote_admin 开启且它非 nil 时，
 	// Start 会在隧道 IP 的 remote_admin_port 上提供它。
 	AdminHandler http.Handler
+	// ExeDir 是 exe 所在目录：FTP 根目录为空时使用它，其中的 *.conf 文件在 FTP 里隐藏。
+	// 为空时 FTP 不隐藏任何文件，且必须显式设置根目录。
+	ExeDir string
 
 	log   proxy.Logger
 	conns proxy.Counter
@@ -106,6 +117,9 @@ type Service struct {
 	httpLs   []*listener
 	adminLs  []*listener
 	consoles []*consoleEntry
+	ftp      *ftpState
+
+	ftpErr atomic.Pointer[string] // 最近一次 FTP 失败的原因，nil 表示没有
 }
 
 // ListSerialPorts 列出系统串口，使用注入的 SerialLister（没有则用真实实现）。
@@ -124,6 +138,7 @@ func cloneSettings(s *config.Settings) *config.Settings {
 	c.ACLAllow = slices.Clone(s.ACLAllow)
 	c.ACLDeny = slices.Clone(s.ACLDeny)
 	c.Consoles = slices.Clone(s.Consoles)
+	c.FTP.Listen = slices.Clone(s.FTP.Listen)
 	return &c
 }
 
@@ -274,6 +289,7 @@ func (s *Service) startLocked(ctx context.Context, set *config.Settings) error {
 		proxy.Logf(s.log, "配置提示: %s", w)
 	}
 
+	s.setFTPErr(nil)
 	tun := tunnel.New(s.log)
 	if err := tun.Start(ctx, cfg, s.Resolver); err != nil {
 		return err
@@ -320,6 +336,17 @@ func (s *Service) startLocked(ctx context.Context, set *config.Settings) error {
 		}
 	}
 
+	// FTP：匿名，不受出站 ACL 约束，不认证。
+	if set.FTP.Enabled {
+		st, err := s.openFTPLocked(set.FTP)
+		if err != nil {
+			s.setFTPErr(err)
+			return fail(err)
+		}
+		s.ftp = st
+		proxy.Logf(s.log, "FTP 监听: %v", st.listenDesc())
+	}
+
 	proxy.Logf(s.log, "已连接，代理监听: %v", s.listenDescLocked())
 	if len(consoleDesc) > 0 {
 		proxy.Logf(s.log, "Console 监听: %v", consoleDesc)
@@ -347,6 +374,10 @@ func (s *Service) stopLocked() {
 
 // teardownLocked 关闭所有监听器、Hub、代理和隧道并清空状态。
 func (s *Service) teardownLocked() {
+	if s.ftp != nil {
+		s.ftp.close()
+		s.ftp = nil
+	}
 	if s.admin != nil {
 		s.admin.Close()
 	}
@@ -486,6 +517,12 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 		default:
 			changes = append(changes, fmt.Sprintf("远程管理端口 %d→%d", old.RemoteAdminPort, set.RemoteAdminPort))
 		}
+	}
+
+	// FTP：监听集合不变时就地更新 Server；否则只打开新增的监听器，提交后才关闭多余的。
+	if m, change, ok := s.ftpMove(old.FTP, set.FTP); ok {
+		moves = append(moves, m)
+		changes = append(changes, change)
 	}
 
 	// Console：完全相同的映射保留 Hub 和会话。TCP 端口相同而其他字段变化的，保留监听器、
@@ -648,16 +685,24 @@ func (s *Service) Status() Status {
 	tun := s.tun
 	var listen, adminListen []string
 	var hubs []*console.Hub
+	ftp := FTPStatus{Listen: []string{}}
+	if e := s.ftpErr.Load(); e != nil {
+		ftp.LastError = *e
+	}
 	if tun != nil {
 		listen = s.listenDescLocked()
 		adminListen = s.adminDescLocked()
 		for _, e := range s.consoles {
 			hubs = append(hubs, e.hub.Load())
 		}
+		if s.ftp != nil {
+			ftp.Listen = s.ftp.listenDesc()
+			ftp.Conns = s.ftp.srv.Status().Conns
+		}
 	}
 	s.mu.Unlock()
 	if tun == nil {
-		return Status{}
+		return Status{FTP: ftp} // 没有运行时仍带上最近的 FTP 错误（例如启动因 FTP 失败）
 	}
 	consoles := make([]console.Status, 0, len(hubs))
 	for _, h := range hubs {
@@ -673,6 +718,7 @@ func (s *Service) Status() Status {
 		Listen:        listen,
 		Consoles:      consoles,
 		AdminListen:   adminListen,
+		FTP:           ftp,
 	}
 }
 

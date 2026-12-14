@@ -78,7 +78,10 @@ func comMap(port string, tcp, baud int) config.ConsoleMapping {
 
 // newApplyEnv 启动 relay 和被测 Service。初始设置：认证 wguser/wgpass，ACL 放行 127.0.0.1，
 // Console COM3:2001 和 COM4:2002，远程管理 9090。
-func newApplyEnv(t *testing.T) *applyEnv {
+func newApplyEnv(t *testing.T) *applyEnv { return newApplyEnvWith(t, nil) }
+
+// newApplyEnvWith 与 newApplyEnv 相同，但 Start 之前先用 mod 调整初始设置，并可以在 mod 里给 svc 设 ExeDir 等字段之前改 set。
+func newApplyEnvWith(t *testing.T, mod func(*config.Settings, *Service)) *applyEnv {
 	t.Helper()
 	relayPriv, relayPub := genKey(t)
 	proxyPriv, proxyPub := genKey(t)
@@ -123,6 +126,9 @@ func newApplyEnv(t *testing.T) *applyEnv {
 	svc := New(nil)
 	svc.SerialOpener = serial.Open
 	svc.AdminHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, adminBody) })
+	if mod != nil {
+		mod(set, svc)
+	}
 	if err := svc.Start(context.Background(), set); err != nil {
 		t.Fatal(err)
 	}

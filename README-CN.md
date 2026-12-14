@@ -32,7 +32,7 @@ VPN client 和 Wiregress 都是**主动连出**到中转服务器，所以现场
 
 ## 下载
 
-在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.3.0，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
+在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.4.0，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
 
 ## 典型场景：二线工程师远程接入现场管理网
 
@@ -193,6 +193,51 @@ telnet 10.8.0.4 2001
 - 断开连接，或保存修改过的 WireGuard 配置，可能让你自己失去远程访问，只能请现场恢复。页面顶部常驻警告，并在这些操作前要求确认。只有修改 WireGuard 配置才会重连并弹出重连确认；保存导致重连后，页面显示"正在重连…"，每 2 秒轮询一次，最多 60 秒。修改代理、ACL、认证不重连，不影响已建立的连接。
 - 修改远程管理端口或关闭远程管理：保存前会提示"保存后当前远程页面将无法访问"（关闭后只能请现场恢复）。端口修改成功后，页面显示新地址的链接。
 
+## 本机网卡信息
+
+配置页（本机和远程都有）的"本机网卡"卡片列出这台 Windows 的网卡，方便远程排查现场网络：默认折叠，点标题展开时才读取，卡片里有"刷新"按钮。每块网卡一行：状态圆点（绿色为 up，其他为灰色）、名称（描述作次要文字）、地址（CIDR）、网关、DNS、DHCP 是/否、MAC、速率（Mbps/Gbps）、MTU。环回和虚拟接口（隧道、Hyper-V、VMware、TAP/Wintun 等）默认隐藏，勾选"显示环回和虚拟接口"后显示。
+
+- 接口：`GET api/interfaces`，返回 `{"interfaces":[...]}`；读取失败时仍是 200，带 `error` 字段。远程页面需要先登录（未登录 401）。
+- Windows 用 `GetAdaptersAddresses` 读取全部信息；macOS/Linux（`wiregress-cli`）只读基础字段，网关、DNS、DHCP 为空。
+- 这些信息和 FTP 服务的"监听地址"选择共用：监听地址列表按网卡分组列出每块网卡的 IPv4/IPv6。
+
+## FTP 服务器
+
+Wiregress 内置一个匿名 FTP 服务器（自己实现，不依赖第三方库），用来在隧道里传文件：二线工程师把固件放到现场这台 Windows 的目录里，现场交换机、路由器、AP 用自带的 FTP 客户端拉取；或者反过来，设备把配置、日志推到这台机器上，远端再取走。
+
+- 在配置页的"FTP 服务"区块开启。默认关闭（`ftp.enabled`）。设置保存在 `config.json` 的 `ftp` 段：`enabled`、`port`（默认 21）、`listen`、`root`、`read_only`、`passive_ports`。
+- **监听地址**（`listen`，默认 `["tunnel"]`）：`tunnel` 表示每个隧道 IP；也可以写本机的 IPv4/IPv6 地址，或 `0.0.0.0`、`::`。页面上以复选框列出隧道 IP 和每块网卡的地址（来自"本机网卡"）。监听本机地址（局域网可达）时，Windows 防火墙可能弹窗。
+- **根目录**（`root`）：留空表示 exe 所在目录。所有操作限制在根目录内：`../`、绝对路径、符号链接都不能逃出根目录（用 `os.OpenRoot` 实现）。
+- **`.conf` 隐藏**：exe 所在目录里以 `.conf`（不区分大小写）结尾的文件，不会出现在 `LIST`/`NLST`/`MLSD` 里，对它们的下载、上传、删除、改名、`SIZE`、`MDTM`、`MLST` 一律返回 550。免配置分发用的 `wiregress.conf` 含有私钥，不会被 FTP 取走。子目录里的 `.conf` 不受影响；如果把根目录设成别的目录，只有 exe 目录隐藏。
+- **只读**（`read_only`）：`STOR`、`APPE`、`DELE`、`MKD`、`RMD`、`RNFR`、`RNTO` 都返回 550。
+- **被动端口**（`passive_ports`，如 `50000-50100`）：被动模式的数据连接在这个范围内随机挑选端口，范围最多 1001 个端口，不能包含 FTP 端口。留空由系统挑选。数据连接和控制连接走同一个网络：控制连接在隧道里，数据连接也在隧道里。
+- 协议：`USER`（`anonymous` 或 `ftp`，其他用户 530）、`PASS`（任意）、`PWD`、`CWD`、`CDUP`、`TYPE`、`PASV`、`EPSV`、`PORT`、`EPRT`、`LIST`、`NLST`、`MLSD`、`MLST`、`RETR`、`STOR`、`APPE`、`REST`（下载和上传都能续传）、`SIZE`、`MDTM`、`DELE`、`MKD`、`RMD`、`RNFR`/`RNTO`、`ABOR`、`FEAT`、`OPTS UTF8 ON` 等。文件名一律 UTF-8；`LIST` 输出 Unix `ls -l` 风格，兼容 Windows 自带客户端和设备客户端；`TYPE A` 不做换行转换。
+- 限制：最多 20 个同时连接（超过回复 421）；控制连接空闲 5 分钟断开（传输中不算）；数据连接等待 30 秒；`PORT`/`EPRT` 的目标地址必须等于控制连接的对端地址，端口不能小于 1024。登录、下载、上传（含字节数）、删除、改名、建删目录都写日志，带远端地址和路径。
+- 配置页状态区显示 FTP 监听地址、连接数和最近的错误（`api/status` 的 `ftp_listen`、`ftp_conns`、`ftp_error`）。
+- 保存时热更新：只改根目录、只读或被动端口时就地更新，新会话生效，不重开监听；改端口或监听地址时，只打开新增的监听，成功后才关闭多余的。不重连隧道（`reconnected=false`）。
+- FTP 不受出站 ACL 约束，也没有认证。**只在服务运行（已连接）时启用**；断开连接时 FTP 也随之停止，包括本机地址上的监听。
+
+示例：
+
+```bash
+# 交换机从 Wiregress 所在机器拉取固件（Wiregress 的隧道 IP 是 10.8.0.4，固件放在 exe 目录里）
+switch# copy ftp://10.8.0.4/firmware.bin flash:
+
+# 远端（二线工程师）用命令行客户端，用户名 anonymous，密码任意
+ftp 10.8.0.4
+ftp> binary
+ftp> get firmware.bin
+ftp> put switch-backup.cfg
+```
+
+注意事项：
+
+- **匿名，且默认可读可写。** 任何能连上监听地址的主机都能下载、上传、删除文件。只需要下载时勾选"只读"；监听 `0.0.0.0` 或本机网卡地址会向整个局域网开放。
+- **明文 FTP。** 用户名、数据和文件名都没有加密。隧道内由 WireGuard 加密，监听本机网卡地址时则没有保护。
+- **Windows 防火墙**：监听本机网卡地址时，首次监听可能弹出 Windows 防火墙的放行提示；只监听隧道 IP 一般不会。
+- **被动端口**：如果客户端和 Wiregress 之间还隔着中转服务器的防火墙（例如 client 在中转服务器另一侧，经转发访问），需要在中转服务器上放行 FTP 控制端口和被动端口范围（所以建议显式设置 `passive_ports`，不要用系统随机端口）。
+- `.conf` 隐藏只针对 exe 所在目录里的文件；如果把别的目录的 `.conf` 放进 FTP 根目录（不是 exe 目录），它们是可见的。
+
 ## 中转服务器侧配置示例
 
 假设中转服务器的 `wg0` 地址为 `10.8.0.1/24`，Windows 上的 Wiregress 是 `10.8.0.2`，另有 client `10.8.0.3`。
@@ -314,6 +359,8 @@ internal/tunnel     wireguard-go + netstack 生命周期与状态
 internal/proxy      公共工具；socks5/、httpproxy/ 两个代理
 internal/acl        出站 ACL 与带检查的 Dialer
 internal/console    COM 口到 Telnet 的映射（Telnet 协商、共享会话、串口枚举）
+internal/ftpd       匿名 FTP 服务器（os.Root 限制在根目录内，.conf 隐藏）
+internal/netinfo    本机网卡信息（Windows 用 GetAdaptersAddresses）
 internal/service    把隧道与代理、Console 映射组合起来；含端到端集成测试
 internal/config     config.json 读写（加密）
 internal/logx       轮转、脱敏、内存环形缓冲
@@ -333,6 +380,7 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 - 配置页的防护：仅监听 `127.0.0.1`、URL 含 192 位随机 token、校验 `Host`（防 DNS rebinding）、写操作要求 `application/json` 且校验 `Origin`（防 CSRF）。同一台机器上的其他用户仍可能通过进程列表或浏览器历史看到 URL，请在多用户机器上谨慎使用。
 - 私钥通过 DPAPI 绑定到当前 Windows 用户，但同一用户下运行的恶意程序同样可以解密。
 - **`wiregress.conf` 里是明文私钥。** 只发给可信的人，任务结束后删除副本。
+- **FTP 是匿名、明文的，默认可读可写。** 能连上监听地址的主机都能上传和删除根目录里的文件，ACL 对它不生效。只需要下载就勾选"只读"，非必要不要监听 `0.0.0.0` 或本机网卡地址。
 - **拿到 conf 文件的人也就知道了 PresharedKey，同样可以登录远程管理**（配置里有 PresharedKey，且对方能通过隧道访问 9090 端口时）。
 - 远程管理拥有对 Wiregress 的全部控制权。建议在中转服务器的防火墙上只允许二线工程师的地址访问 Wiregress 隧道 IP 的 9090 端口。
 - **远程管理是隧道内的明文 HTTP，没有 TLS。** 链路由 WireGuard 加密，但中转服务器和隧道两端能看到流量的人都需要是可信的。
@@ -349,6 +397,8 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 - 实际串口目前只用假串口测试过，尚未在真实 Windows 和真实硬件上验证。
 - 免配置分发：存在 `wiregress.conf` 时只使用它，它无效也不会退回到其他 `.conf`；哈希没变时不会覆盖本机修改。
 - 远程管理：只有 HTTP，没有 TLS；会话和登录限速计数只在内存里，程序重启后清空；WireGuard 配置里没有 PresharedKey 时无法使用。
+- FTP：只有明文匿名，没有 FTPS/SFTP，也没有用户和权限；`PASV` 只支持 IPv4 控制连接（IPv6 请用 `EPSV`）；上传直接写目标文件，没有临时文件，传输中断会留下不完整的文件；`.conf` 隐藏只针对 exe 所在目录。重新启用或换回刚关闭的隧道端口时，netstack 可能因端口上还有旧连接而拒绝监听，稍后再保存即可。
+- 本机网卡信息：非 Windows 上只有基础字段（没有网关、DNS、DHCP）；"虚拟接口"是按接口类型和名称/描述里的关键字推测的，可能不准。
 - 同目录配置文件无效时，托盘只在菜单行和提示里显示（托盘库不支持气泡通知）。托盘新增的菜单行只经过交叉编译和 vet，尚未在真实 Windows 上运行。
 
 ## 许可证

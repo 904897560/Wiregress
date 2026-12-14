@@ -2,6 +2,25 @@
 
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0] - 2026-12-14
+
+### 新增
+
+- 本机网卡信息：配置页（本机和远程）新增"本机网卡"卡片，默认折叠，展开时请求 `api/interfaces`，带"刷新"按钮和"显示环回和虚拟接口"复选框（默认隐藏环回和虚拟接口）。每块网卡显示状态、名称和描述、地址、网关、DNS、DHCP、MAC、速率和 MTU。Windows 用 `GetAdaptersAddresses`，非 Windows 只有基础字段。新增 `internal/netinfo`；`GET api/interfaces` 在出错时仍返回 200 并带 `error`，远程模式需要登录。
+- 匿名 FTP 服务器（新增 `internal/ftpd`，自己实现，不引第三方库）：默认关闭，配置页"FTP 服务"区块和 `config.json` 的 `ftp` 段（`enabled`、`port` 默认 21、`listen` 默认 `["tunnel"]`、`root` 空为 exe 目录、`read_only`、`passive_ports`）。监听地址可以是隧道 IP（`tunnel`）、本机 IPv4/IPv6 地址、`0.0.0.0`、`::`，页面按网卡分组列出可选地址。支持 PASV/EPSV/PORT/EPRT、LIST/NLST/MLSD/MLST、RETR/STOR/APPE、上传和下载续传（REST）、SIZE/MDTM、DELE/MKD/RMD/RNFR/RNTO、ABOR，文件名 UTF-8。所有文件操作经 `os.OpenRoot` 限制在根目录内，`../`、绝对路径和符号链接都无法逃逸；exe 目录里的 `*.conf`（含指向它们的符号链接和硬链接）被隐藏，所有操作返回 550；只读模式；`PORT`/`EPRT` 目标必须是控制连接的对端地址且端口不小于 1024；最多 20 个连接，空闲 5 分钟断开，数据连接等待 30 秒。日志记录登录、下载、上传（含字节数）、删除、改名、建删目录。
+- FTP 生命周期和热更新：随服务启动和停止，监听失败整体回滚。保存时只改根目录、只读或被动端口时就地更新，新会话生效；改端口或监听地址时只打开新增的监听，成功后才关闭多余的；失败保持旧设置。FTP 设置变化不重连隧道。`service.Service` 新增 `ExeDir`，`service.Status` 新增 `FTP{Listen, Conns, LastError}`；`api/status` 新增 `ftp_listen`、`ftp_conns`、`ftp_error`，`api/state` 新增 `exe_dir`；`api/save` 缺省 `ftp` 字段时沿用原设置。
+- 配置校验：FTP 端口 1–65535；`listen` 非空、每项合法、不重复；被动端口范围 `a-b`（1024 ≤ a ≤ b ≤ 65535，b-a ≤ 1000）且不含 FTP 控制端口；FTP 启用且监听隧道时，端口和被动范围不能与 SOCKS、HTTP、Console TCP 端口、远程管理端口冲突；启用时 `root` 非空必须是已存在的目录。旧配置缺 `ftp` 段或缺字段时填默认值。
+
+### 已知限制
+
+- FTP 只有明文匿名，没有 FTPS/SFTP，也没有用户和权限；默认可读可写，不受出站 ACL 约束。
+- `PASV` 只支持 IPv4 控制连接，IPv6 请用 `EPSV`。
+- 上传直接写目标文件，没有临时文件，传输中断会留下不完整的文件。
+- `.conf` 隐藏只针对 exe 所在目录。
+- 重新启用 FTP，或换回刚关闭的隧道端口时，netstack 可能因该端口上还有旧连接而拒绝监听，稍后再保存即可。
+- 非 Windows 上网卡信息没有网关、DNS 和 DHCP；"虚拟接口"是按接口类型和名称关键字推测的。
+- Windows 专有部分（`GetAdaptersAddresses`、Windows 防火墙行为、Windows 路径下的 `os.Root` 行为）只经过交叉编译和 `go vet`，尚未在真实 Windows 上运行。
+
 ## [0.3.0] - 2026-12-14
 
 ### 新增

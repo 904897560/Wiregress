@@ -34,6 +34,14 @@
   .crow button { margin-right: 0; }
   .cstat { margin: 2px 0; }
   .banner { background: #fef3c7; border: 1px solid #d97706; color: #78350f; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+  .chk { display: flex; align-items: center; gap: 6px; margin: 3px 0; color: #222; }
+  .twisty { cursor: pointer; user-select: none; }
+  .nic { padding: 8px 0; border-bottom: 1px solid #eee; }
+  .nic:last-child { border-bottom: 0; }
+  .nic-h { margin-bottom: 4px; }
+  .nic .status { grid-template-columns: 90px 1fr; font-size: 13px; }
+  .nic-group { margin: 6px 0 2px; font-weight: 600; font-size: 13px; }
+  .nic-addrs { padding-left: 14px; }
   [hidden] { display: none !important; }
   input[type=password] { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccd; border-radius: 4px; font: 13px Consolas, Menlo, monospace; }
   #login { max-width: 420px; margin: 40px auto; }
@@ -72,11 +80,26 @@
     <div>当前连接数</div><div id="st-conns">-</div>
     <div>代理监听</div><div id="st-listen">-</div>
     <div>Console</div><div id="st-consoles">-</div>
+    <div>FTP 监听</div><div id="st-ftp-listen">-</div>
+    <div>FTP 连接数</div><div id="st-ftp-conns">-</div>
+    <div>FTP 错误</div><div id="st-ftp-err">-</div>
   </div>
   <p>
     <button id="btn-connect" class="primary">连接</button>
     <button id="btn-disconnect">断开</button>
   </p>
+</section>
+
+<section id="nic-card">
+  <h2 class="twisty" id="nic-title"><span id="nic-arrow">▸</span> 本机网卡</h2>
+  <div id="nic-body" hidden>
+    <p>
+      <button id="btn-nic-refresh">刷新</button>
+      <label class="chk" style="display:inline-flex"><input type="checkbox" id="nic-all"> 显示环回和虚拟接口</label>
+      <span id="nic-msg" class="hint"></span>
+    </p>
+    <div id="nic-list"></div>
+  </div>
 </section>
 
 <section>
@@ -109,6 +132,22 @@
   <datalist id="bauds"><option value="1200"><option value="2400"><option value="4800"><option value="9600"><option value="19200"><option value="38400"><option value="57600"><option value="115200"></datalist>
   <div id="consoles"></div>
   <p><button id="btn-add-console">添加映射</button> <span id="ports-msg" class="hint"></span></p>
+</section>
+
+<section>
+  <h2>FTP 服务</h2>
+  <p class="hint">匿名可访问（可读可写时任何能连上的主机都能上传和删除文件）。根目录下的 .conf 文件会被隐藏。监听本机网卡时 Windows 防火墙可能弹窗。</p>
+  <label class="chk"><input type="checkbox" id="ftp-enable"> 启用 FTP 服务</label>
+  <div class="row">
+    <div><label for="ftp-port">端口</label><input type="number" id="ftp-port" min="1" max="65535"></div>
+    <div><label for="ftp-passive">被动端口范围（留空由系统选择）</label><input type="text" id="ftp-passive" placeholder="50000-50100" autocomplete="off" spellcheck="false"></div>
+  </div>
+  <label for="ftp-root">根目录</label>
+  <input type="text" id="ftp-root" autocomplete="off" spellcheck="false">
+  <label class="chk"><input type="checkbox" id="ftp-ro"> 只读</label>
+  <label>监听地址</label>
+  <div id="ftp-listen"></div>
+  <p class="hint">“隧道 IP”只在 WireGuard 隧道内可访问；勾选本机网卡地址或 0.0.0.0 会让局域网内的主机也能访问。</p>
 </section>
 
 <section>
@@ -188,6 +227,121 @@ function showStatus(st) {
   $("btn-connect").disabled = st.running;
   $("btn-disconnect").disabled = !st.running;
   showConsoles(st.consoles);
+  $("st-ftp-listen").textContent = (st.ftp_listen || []).join("，") || "-";
+  $("st-ftp-conns").textContent = (st.ftp_listen || []).length ? st.ftp_conns : "-";
+  const fe = $("st-ftp-err");
+  fe.textContent = st.ftp_error || "-";
+  fe.style.color = st.ftp_error ? "#b91c1c" : "";
+}
+
+// ---- 本机网卡 ----
+let ifaces = [];          // 最近一次从 api/interfaces 取到的网卡
+let ifacesLoaded = false;
+function fmtSpeed(bps) {
+  if (!bps) return "-";
+  if (bps >= 1e9) return +(bps / 1e9).toFixed(2) + " Gbps";
+  if (bps >= 1e6) return +(bps / 1e6).toFixed(2) + " Mbps";
+  return +(bps / 1e3).toFixed(2) + " Kbps";
+}
+function nicRow(label, value) {
+  const a = document.createElement("div"); a.textContent = label;
+  const b = document.createElement("div"); b.textContent = value;
+  return [a, b];
+}
+function renderNics() {
+  const box = $("nic-list"), all = $("nic-all").checked;
+  box.textContent = "";
+  const list = ifaces.filter(n => all || !(n.loopback || n.virtual));
+  if (!list.length) { box.textContent = ifacesLoaded ? "没有可显示的网卡" : "-"; return; }
+  for (const n of list) {
+    const d = document.createElement("div"); d.className = "nic";
+    const h = document.createElement("div"); h.className = "nic-h";
+    const dot = document.createElement("span"); dot.className = "dot" + (n.status === "up" ? " on" : "");
+    const nm = document.createElement("b"); nm.textContent = n.name;
+    h.appendChild(dot); h.appendChild(nm);
+    if (n.description && n.description !== n.name) {
+      const ds = document.createElement("span"); ds.className = "hint"; ds.textContent = "  " + n.description; h.appendChild(ds);
+    }
+    d.appendChild(h);
+    const g = document.createElement("div"); g.className = "status";
+    const rows = [
+      ["地址", (n.addrs || []).join("，") || "-"],
+      ["网关", (n.gateways || []).join("，") || "-"],
+      ["DNS", (n.dns || []).join("，") || "-"],
+      ["DHCP", n.dhcp ? "是" : "否"],
+      ["MAC", n.mac || "-"],
+      ["速率", fmtSpeed(n.speed_bps)],
+      ["MTU", n.mtu || "-"],
+    ];
+    for (const [l, v] of rows) for (const e of nicRow(l, String(v))) g.appendChild(e);
+    d.appendChild(g);
+    box.appendChild(d);
+  }
+}
+async function loadInterfaces(report) {
+  const msg = $("nic-msg");
+  try {
+    const r = await api("interfaces");
+    ifaces = r.interfaces || [];
+    ifacesLoaded = true;
+    msg.textContent = r.error ? "读取网卡失败：" + r.error : "";
+  } catch (e) {
+    if (e instanceof Unauthorized) throw e;
+    msg.textContent = "读取网卡失败：" + e;
+  }
+  renderNics();
+  renderFtpListen();
+}
+$("nic-title").onclick = () => {
+  const body = $("nic-body"), open = body.hidden;
+  body.hidden = !open;
+  $("nic-arrow").textContent = open ? "▾" : "▸";
+  if (open) loadInterfaces().catch(() => {});
+};
+$("btn-nic-refresh").onclick = () => loadInterfaces().catch(() => {});
+$("nic-all").onchange = renderNics;
+
+// ---- FTP ----
+let ftpSel = new Set(["tunnel"]);   // 当前勾选的监听地址
+function stripPrefix(cidr) { const i = cidr.indexOf("/"); return i < 0 ? cidr : cidr.slice(0, i); }
+function ftpCheck(box, value, label) {
+  const l = document.createElement("label"); l.className = "chk";
+  const c = document.createElement("input"); c.type = "checkbox"; c.checked = ftpSel.has(value);
+  c.onchange = () => { c.checked ? ftpSel.add(value) : ftpSel.delete(value); };
+  l.appendChild(c); l.appendChild(document.createTextNode(label));
+  box.appendChild(l);
+}
+function renderFtpListen() {
+  const box = $("ftp-listen");
+  box.textContent = "";
+  const known = new Set(["tunnel", "0.0.0.0"]);
+  ftpCheck(box, "tunnel", "隧道 IP（tunnel）");
+  for (const n of ifaces) {
+    const addrs = (n.addrs || []).map(stripPrefix).filter(a => !a.includes("%"));
+    if (!addrs.length) continue;
+    const t = document.createElement("div"); t.className = "nic-group";
+    t.textContent = n.name + (n.status === "up" ? "" : "（未连接）");
+    box.appendChild(t);
+    const sub = document.createElement("div"); sub.className = "nic-addrs"; box.appendChild(sub);
+    for (const a of addrs) { known.add(a); ftpCheck(sub, a, a); }
+  }
+  const t = document.createElement("div"); t.className = "nic-group"; t.textContent = "所有 IPv4 地址"; box.appendChild(t);
+  const sub = document.createElement("div"); sub.className = "nic-addrs"; box.appendChild(sub);
+  ftpCheck(sub, "0.0.0.0", "0.0.0.0（本机所有网卡，包括局域网）");
+  // 已保存但当前列表里没有的地址（例如 ::，或已经不存在的网卡）也要显示，以免保存时丢失。
+  const extra = [...ftpSel].filter(v => !known.has(v));
+  if (extra.length) {
+    const t2 = document.createElement("div"); t2.className = "nic-group"; t2.textContent = "其他"; box.appendChild(t2);
+    const sub2 = document.createElement("div"); sub2.className = "nic-addrs"; box.appendChild(sub2);
+    for (const v of extra) ftpCheck(sub2, v, v);
+  }
+}
+function collectFtp() {
+  return {
+    enabled: $("ftp-enable").checked, port: parseInt($("ftp-port").value, 10) || 0,
+    listen: [...ftpSel], root: $("ftp-root").value.trim(),
+    read_only: $("ftp-ro").checked, passive_ports: $("ftp-passive").value.trim(),
+  };
 }
 
 // ---- Console 映射 ----
@@ -300,6 +454,11 @@ function fill(s) {
   for (const m of s.consoles || []) addConsoleRow(m);
   $("ra-enable").checked = !!s.remote_admin; $("ra-port").value = s.remote_admin_port;
   loadedWG = s.wg_config; loadedRaOn = !!s.remote_admin; loadedRaPort = s.remote_admin_port;
+  const f = s.ftp || { enabled: false, port: 21, listen: ["tunnel"], root: "", read_only: false, passive_ports: "" };
+  $("ftp-enable").checked = !!f.enabled; $("ftp-port").value = f.port; $("ftp-root").value = f.root || "";
+  $("ftp-ro").checked = !!f.read_only; $("ftp-passive").value = f.passive_ports || "";
+  ftpSel = new Set(f.listen && f.listen.length ? f.listen : ["tunnel"]);
+  renderFtpListen();
   updateAuthWarn(); updatePskHint();
 }
 // 只要有任何一行 PresharedKey = 值（包括 <unchanged>），就认为配置里有 PSK。
@@ -311,7 +470,7 @@ function collect() {
     wg_config: $("wg").value, socks_port: parseInt($("socks-port").value, 10) || 0,
     http_port: parseInt($("http-port").value, 10) || 0, username: $("user").value, password: $("pass").value,
     acl_allow: $("acl-allow").value, acl_deny: $("acl-deny").value, auto_connect: $("auto").checked,
-    consoles: collectConsoles(),
+    consoles: collectConsoles(), ftp: collectFtp(),
   };
 }
 async function poll() {
@@ -427,6 +586,7 @@ async function loadState() {
   const d = await api("state");
   fill(d.settings); showStatus(d.status); showLogs(d.logs);
   $("ver").textContent = d.version || "";
+  $("ftp-root").placeholder = d.exe_dir ? d.exe_dir + "（留空使用程序所在目录）" : "留空使用程序所在目录";
 }
 function showLogin() {
   $("app").hidden = true; $("login").hidden = false;
@@ -442,6 +602,7 @@ async function start() {
   try { await loadState(); }
   catch (e) { if (e instanceof Unauthorized) { showLogin(); return; } throw e; }
   loadPorts(false);
+  loadInterfaces().catch(e => { if (e instanceof Unauthorized) showLogin(); });
   if (!pollTimer) pollTimer = setInterval(poll, 2000);
 }
 (async () => {

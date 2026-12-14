@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"wiregress/internal/acl"
@@ -21,7 +23,93 @@ const (
 
 	// DefaultRemoteAdminPort 是隧道内远程管理页面的默认端口。
 	DefaultRemoteAdminPort = 9090
+
+	// DefaultFTPPort 是 FTP 控制端口的默认值。
+	DefaultFTPPort = 21
+
+	// FTPListenTunnel 是 FTP listen 列表里表示“每个隧道 IP”的取值。
+	FTPListenTunnel = "tunnel"
 )
+
+// FTPSettings 是匿名 FTP 服务器的设置。JSON 标签同时用于落盘（config.json 的 ftp 段）和配置页接口。
+type FTPSettings struct {
+	Enabled      bool     `json:"enabled"`
+	Port         int      `json:"port"`
+	Listen       []string `json:"listen"`        // tunnel、IPv4/IPv6 字面量、0.0.0.0、::
+	Root         string   `json:"root"`          // 空表示 exe 所在目录
+	ReadOnly     bool     `json:"read_only"`     // 只读：拒绝所有写操作
+	PassivePorts string   `json:"passive_ports"` // 如 "50000-50100"，空表示由系统挑选
+}
+
+// DefaultFTP 返回 FTP 的默认设置（未启用）。
+func DefaultFTP() FTPSettings {
+	return FTPSettings{Port: DefaultFTPPort, Listen: []string{FTPListenTunnel}}
+}
+
+// applyDefaults 把缺失的字段填成默认值（旧配置文件没有 ftp 段，或段里缺字段）。
+func (f *FTPSettings) applyDefaults() {
+	if f.Port == 0 {
+		f.Port = DefaultFTPPort
+	}
+	if len(f.Listen) == 0 {
+		f.Listen = []string{FTPListenTunnel}
+	}
+}
+
+// EffectiveRoot 返回实际使用的根目录：Root 为空时是 exeDir。
+func (f FTPSettings) EffectiveRoot(exeDir string) string {
+	if strings.TrimSpace(f.Root) == "" {
+		return exeDir
+	}
+	return f.Root
+}
+
+// HasTunnel 报告 listen 是否包含 tunnel。
+func (f FTPSettings) HasTunnel() bool {
+	for _, l := range f.Listen {
+		if strings.EqualFold(strings.TrimSpace(l), FTPListenTunnel) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParsePassivePorts 解析 "a-b" 形式的被动端口范围。空串返回 (0, 0, nil)，表示没有限制。
+func ParsePassivePorts(s string) (lo, hi int, err error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, 0, nil
+	}
+	a, b, ok := strings.Cut(s, "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("被动端口范围 %q 格式应为 起始-结束，例如 50000-50100", s)
+	}
+	lo, err1 := strconv.Atoi(strings.TrimSpace(a))
+	hi, err2 := strconv.Atoi(strings.TrimSpace(b))
+	if err1 != nil || err2 != nil {
+		return 0, 0, fmt.Errorf("被动端口范围 %q 格式应为 起始-结束，例如 50000-50100", s)
+	}
+	if lo < 1024 || hi > 65535 || lo > hi {
+		return 0, 0, fmt.Errorf("被动端口范围 %q 无效（需要 1024 ≤ 起始 ≤ 结束 ≤ 65535）", s)
+	}
+	if hi-lo > 1000 {
+		return 0, 0, fmt.Errorf("被动端口范围 %q 太大（结束 - 起始 不能超过 1000）", s)
+	}
+	return lo, hi, nil
+}
+
+// NormalizeListen 校验一个 listen 项并返回规范形式（tunnel 小写，IP 用标准文本）。
+func NormalizeListen(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if strings.EqualFold(s, FTPListenTunnel) {
+		return FTPListenTunnel, nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil || a.Zone() != "" {
+		return "", fmt.Errorf("FTP 监听地址 %q 无效（tunnel 或 IPv4/IPv6 地址）", s)
+	}
+	return a.Unmap().String(), nil
+}
 
 // Console 映射的默认值和上限。
 const (
@@ -75,6 +163,8 @@ type Settings struct {
 	// RemoteAdmin 控制是否在隧道 IP 上提供远程管理页面；旧配置文件缺该字段时为 true。
 	RemoteAdmin     bool
 	RemoteAdminPort int
+	// FTP 是匿名 FTP 服务器设置。
+	FTP FTPSettings
 	// SidecarHash 是最近一次导入的同目录配置文件内容的 SHA-256（hex）。
 	SidecarHash string
 }
@@ -96,6 +186,8 @@ type file struct {
 	RemoteAdmin     *bool  `json:"remote_admin,omitempty"` // nil（旧配置）按 true 处理
 	RemoteAdminPort int    `json:"remote_admin_port,omitempty"`
 	SidecarHash     string `json:"sidecar_hash,omitempty"`
+
+	FTP *FTPSettings `json:"ftp,omitempty"` // nil（旧配置）按默认值处理
 }
 
 // DefaultPath 返回默认配置文件路径。
@@ -116,6 +208,7 @@ func Defaults() *Settings {
 
 		RemoteAdmin:     true,
 		RemoteAdminPort: DefaultRemoteAdminPort,
+		FTP:             DefaultFTP(),
 	}
 }
 
@@ -153,6 +246,12 @@ func Load(path string) (*Settings, error) {
 		RemoteAdmin:     f.RemoteAdmin == nil || *f.RemoteAdmin,
 		RemoteAdminPort: f.RemoteAdminPort,
 		SidecarHash:     f.SidecarHash,
+		FTP:             DefaultFTP(),
+	}
+	if f.FTP != nil {
+		s.FTP = *f.FTP
+		s.FTP.Listen = append([]string(nil), f.FTP.Listen...)
+		s.FTP.applyDefaults()
 	}
 	for i := range s.Consoles {
 		s.Consoles[i].applyDefaults()
@@ -200,6 +299,9 @@ func (s *Settings) Save(path string) error {
 		RemoteAdminPort: s.RemoteAdminPort,
 		SidecarHash:     s.SidecarHash,
 	}
+	ftp := s.FTP
+	ftp.Listen = nonNil(ftp.Listen)
+	f.FTP = &ftp
 	var err error
 	if s.WGConfig != "" {
 		if f.WGConfigEnc, err = platform.Protect([]byte(s.WGConfig)); err != nil {
@@ -264,6 +366,9 @@ func (s *Settings) Validate() error {
 	if err := s.validateRemoteAdmin(); err != nil {
 		return err
 	}
+	if err := s.validateFTP(); err != nil {
+		return err
+	}
 	if (s.Username == "") != (s.Password == "") {
 		return errors.New("用户名和密码需同时填写或同时留空")
 	}
@@ -305,6 +410,67 @@ func (s *Settings) validateRemoteAdmin() error {
 	for i, m := range s.Consoles {
 		if m.TCPPort == s.RemoteAdminPort {
 			return fmt.Errorf("远程管理端口 %d 与 Console 映射 #%d 的 TCP 端口冲突", s.RemoteAdminPort, i+1)
+		}
+	}
+	return nil
+}
+
+// validateFTP 检查 FTP 设置。格式类字段（端口范围、listen 项、被动端口格式）始终检查；
+// 运行相关的项（与其他端口冲突、根目录是否存在）只在 enabled 时检查。
+func (s *Settings) validateFTP() error {
+	f := s.FTP
+	if err := checkPort("FTP 端口", f.Port); err != nil {
+		return err
+	}
+	if len(f.Listen) == 0 {
+		return errors.New("FTP 监听地址不能为空")
+	}
+	seen := map[string]bool{}
+	for _, l := range f.Listen {
+		n, err := NormalizeListen(l)
+		if err != nil {
+			return err
+		}
+		if seen[n] {
+			return fmt.Errorf("FTP 监听地址 %q 重复", l)
+		}
+		seen[n] = true
+	}
+	lo, hi, err := ParsePassivePorts(f.PassivePorts)
+	if err != nil {
+		return err
+	}
+	if hi != 0 && f.Port >= lo && f.Port <= hi {
+		return fmt.Errorf("FTP 被动端口范围 %s 不能包含 FTP 控制端口 %d", f.PassivePorts, f.Port)
+	}
+	if !f.Enabled {
+		return nil
+	}
+	if f.HasTunnel() {
+		type used struct {
+			name string
+			port int
+		}
+		others := []used{{"SOCKS5 端口", s.SocksPort}, {"HTTP 代理端口", s.HTTPPort}, {"远程管理端口", s.RemoteAdminPort}}
+		for i, m := range s.Consoles {
+			others = append(others, used{fmt.Sprintf("Console 映射 #%d 的 TCP 端口", i+1), m.TCPPort})
+		}
+		for _, o := range others {
+			if f.Port == o.port {
+				return fmt.Errorf("FTP 端口 %d 与%s冲突", f.Port, o.name)
+			}
+			if hi != 0 && o.port >= lo && o.port <= hi {
+				return fmt.Errorf("FTP 被动端口范围 %s 包含%s %d", f.PassivePorts, o.name, o.port)
+			}
+		}
+	}
+	if strings.TrimSpace(f.Root) != "" {
+		fi, err := os.Stat(f.Root)
+		if err != nil {
+			return fmt.Errorf("FTP 根目录 %q 不可用: %w", f.Root, err)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("FTP 根目录 %q 不是目录", f.Root)
 		}
 	}
 	return nil

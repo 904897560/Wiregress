@@ -18,6 +18,7 @@ import (
 	"wiregress/assets/icon"
 	"wiregress/internal/config"
 	"wiregress/internal/console"
+	"wiregress/internal/netinfo"
 	"wiregress/internal/service"
 	"wiregress/internal/version"
 	"wiregress/internal/wgconf"
@@ -133,6 +134,8 @@ func (w *Web) dispatch(rw http.ResponseWriter, r *http.Request, sub string) {
 		writeJSON(rw, 200, w.state(false))
 	case sub == "api/serial-ports" && r.Method == http.MethodGet:
 		w.handleSerialPorts(rw)
+	case sub == "api/interfaces" && r.Method == http.MethodGet:
+		w.handleInterfaces(rw)
 	case sub == "api/save" && r.Method == http.MethodPost:
 		w.handleSave(rw, r)
 	case sub == "api/connect" && r.Method == http.MethodPost:
@@ -160,6 +163,9 @@ type settingsDTO struct {
 	RemoteAdmin     bool `json:"remote_admin"`
 	RemoteAdminPort int  `json:"remote_admin_port"`
 	HasPSK          bool `json:"has_psk"` // 只读：WireGuard 配置里是否有 PresharedKey
+
+	// FTP 为 nil（旧页面不带该字段）时保存沿用原设置。
+	FTP *config.FTPSettings `json:"ftp,omitempty"`
 }
 
 type consoleStatusDTO struct {
@@ -185,6 +191,10 @@ type statusDTO struct {
 	AdminListen  []string `json:"admin_listen"`  // 远程管理地址，如 http://10.8.0.4:9090/
 	SidecarFile  string   `json:"sidecar_file"`  // 使用的同目录配置文件名（不含目录）
 	SidecarError string   `json:"sidecar_error"` // 同目录配置文件全部无效时的错误
+
+	FTPListen []string `json:"ftp_listen"` // FTP 监听地址，如 10.8.0.4:21 (FTP)
+	FTPConns  int      `json:"ftp_conns"`
+	FTPError  string   `json:"ftp_error"` // 最近一次 FTP 监听失败的原因
 }
 
 func consoleStatuses(st service.Status) []consoleStatusDTO {
@@ -206,22 +216,32 @@ func (w *Web) state(withSettings bool) map[string]any {
 	if adminListen == nil {
 		adminListen = []string{}
 	}
+	ftpListen := st.FTP.Listen
+	if ftpListen == nil {
+		ftpListen = []string{}
+	}
 	out := map[string]any{
 		"status": statusDTO{
 			Running: cs.Running, Text: cs.Text, Handshake: cs.Last,
 			RxBytes: st.RxBytes, TxBytes: st.TxBytes, Conns: st.Conns, Listen: st.Listen,
 			Consoles:    consoleStatuses(st),
 			AdminListen: adminListen, SidecarFile: sidecarFile, SidecarError: sidecarErr,
+			FTPListen: ftpListen, FTPConns: st.FTP.Conns, FTPError: st.FTP.LastError,
 		},
 		"logs":    w.app.Log.Lines(200),
 		"version": version.String(),
 		"remote":  w.remote,
 	}
 	if withSettings {
+		out["exe_dir"] = w.app.ExeDir
 		s := w.app.Settings()
 		consoles := s.Consoles
 		if consoles == nil {
 			consoles = []config.ConsoleMapping{}
+		}
+		ftp := s.FTP
+		if ftp.Listen == nil {
+			ftp.Listen = []string{}
 		}
 		password := s.Password
 		if w.remote && password != "" {
@@ -241,6 +261,7 @@ func (w *Web) state(withSettings bool) map[string]any {
 			RemoteAdmin:     s.RemoteAdmin,
 			RemoteAdminPort: s.RemoteAdminPort,
 			HasPSK:          len(pskSet(s.WGConfig)) > 0,
+			FTP:             &ftp,
 		}
 	}
 	return out
@@ -276,6 +297,19 @@ func (w *Web) handleSave(rw http.ResponseWriter, r *http.Request) {
 	}
 	s.ACLAllow, s.ACLDeny = splitLines(d.ACLAllow), splitLines(d.ACLDeny)
 	s.AutoConnect = d.AutoConnect
+	if d.FTP != nil { // 缺省沿用原设置
+		f := *d.FTP
+		f.Root = strings.TrimSpace(f.Root)
+		f.PassivePorts = strings.TrimSpace(f.PassivePorts)
+		f.Listen = make([]string, 0, len(d.FTP.Listen))
+		for _, l := range d.FTP.Listen {
+			if n, err := config.NormalizeListen(l); err == nil {
+				l = n
+			}
+			f.Listen = append(f.Listen, l)
+		}
+		s.FTP = f
+	}
 	s.Consoles = make([]config.ConsoleMapping, 0, len(d.Consoles))
 	for _, m := range d.Consoles {
 		m.Port = strings.TrimSpace(m.Port)
@@ -298,6 +332,19 @@ func (w *Web) handleSerialPorts(rw http.ResponseWriter) {
 	out := map[string]any{"ports": ports}
 	if err != nil {
 		out["ports"] = []console.PortInfo{}
+		out["error"] = err.Error()
+	}
+	writeJSON(rw, 200, out)
+}
+
+// handleInterfaces 返回本机网卡列表。列举失败时仍返回 200，带 error 字段和空列表。
+func (w *Web) handleInterfaces(rw http.ResponseWriter) {
+	list, err := w.app.Interfaces()
+	if list == nil || err != nil {
+		list = []netinfo.Interface{}
+	}
+	out := map[string]any{"interfaces": list}
+	if err != nil {
 		out["error"] = err.Error()
 	}
 	writeJSON(rw, 200, out)

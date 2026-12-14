@@ -93,7 +93,10 @@ func run() error {
 	}
 
 	svc := service.New(logger)
+	exeDir, _ := config.ExeDir() // 失败时为空：FTP 不隐藏 .conf，且必须显式设置根目录
+	svc.ExeDir = exeDir
 	app := ui.NewApp(svc, logw, logger, cfgPath, set)
+	app.ExeDir = exeDir
 	if sidecar.Found {
 		app.SetSidecar(filepath.Base(sidecar.Path), "")
 	} else if sidecarErr != nil {

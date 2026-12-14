@@ -11,6 +11,7 @@ import (
 	"wiregress/internal/config"
 	"wiregress/internal/console"
 	"wiregress/internal/logx"
+	"wiregress/internal/netinfo"
 	"wiregress/internal/proxy"
 	"wiregress/internal/service"
 )
@@ -23,6 +24,10 @@ type App struct {
 	CfgPath string
 	// SerialLister 列出系统串口；nil 时使用 Svc 的 SerialLister（测试可注入假实现）。
 	SerialLister console.Lister
+	// NetLister 列出本机网卡；nil 时使用 netinfo.List（测试可注入假实现）。
+	NetLister func() ([]netinfo.Interface, error)
+	// ExeDir 是 exe 所在目录，配置页用它作为 FTP 根目录输入框的占位文字。
+	ExeDir string
 
 	// busy 防止并发的连接/断开/保存互相踩踏。
 	busy sync.Mutex
@@ -69,6 +74,7 @@ func (a *App) Settings() config.Settings {
 	c.ACLAllow = append([]string(nil), a.set.ACLAllow...)
 	c.ACLDeny = append([]string(nil), a.set.ACLDeny...)
 	c.Consoles = append([]config.ConsoleMapping(nil), a.set.Consoles...)
+	c.FTP.Listen = append([]string(nil), a.set.FTP.Listen...)
 	return c
 }
 
@@ -78,6 +84,14 @@ func (a *App) SerialPorts() ([]console.PortInfo, error) {
 		return a.SerialLister()
 	}
 	return a.Svc.ListSerialPorts()
+}
+
+// Interfaces 列出本机网卡。
+func (a *App) Interfaces() ([]netinfo.Interface, error) {
+	if a.NetLister != nil {
+		return a.NetLister()
+	}
+	return netinfo.List()
 }
 
 // Connect 用当前设置启动。
