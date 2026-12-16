@@ -3,8 +3,6 @@ package ui
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net"
@@ -15,37 +13,28 @@ import (
 	"sync"
 	"time"
 
+	"wiregress/internal/auth"
 	"wiregress/internal/proxy"
-	"wiregress/internal/wgconf"
 )
 
 // 远程管理的认证参数。
 const (
 	sessionCookie = "wiregress_session"
 	sessionIdle   = 12 * time.Hour // 空闲超过它会话失效，每次有效请求刷新
-	loginWindow   = time.Minute    // 统计失败次数的窗口
-	loginMaxFails = 5              // 窗口内失败这么多次后锁定
-	loginLockout  = 5 * time.Minute
 )
 
 type session struct{ last time.Time }
 
-type loginState struct {
-	fails       []time.Time
-	lockedUntil time.Time
-}
-
-// remoteAuth 保存远程模式的会话和登录限速状态（只在内存里）。
+// remoteAuth 保存远程模式的会话（只在内存里）。登录失败限速在 App.Limiter 里，与 Telnet Shell 共用。
 type remoteAuth struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	fp       string // sessions 对应的 PSK 集合指纹
-	limits   map[string]*loginState
-	warned   bool // 已经记过“没有 PSK”的日志
+	warned   bool   // 已经记过“没有 PSK”的日志
 }
 
 func newRemoteAuth() *remoteAuth {
-	return &remoteAuth{sessions: map[string]*session{}, limits: map[string]*loginState{}}
+	return &remoteAuth{sessions: map[string]*session{}}
 }
 
 // NewRemoteWeb 创建远程管理页面。它与本机配置页使用同一套路由，但不带 token，
@@ -56,25 +45,6 @@ func NewRemoteWeb(app *App) *Web {
 
 // Handler 返回可以挂到 http.Server 上的处理器。
 func (w *Web) Handler() http.Handler { return http.HandlerFunc(w.route) }
-
-// pskSet 返回 WireGuard 配置里所有 [Peer] 的 PresharedKey（解码后的 32 字节）。
-func pskSet(wg string) [][]byte {
-	cfg, err := wgconf.Parse(wg)
-	if err != nil {
-		return nil
-	}
-	var out [][]byte
-	for _, p := range cfg.Peers {
-		if p.PresharedKey == "" {
-			continue
-		}
-		b, err := base64.StdEncoding.DecodeString(p.PresharedKey)
-		if err == nil && len(b) == 32 {
-			out = append(out, b)
-		}
-	}
-	return out
-}
 
 // pskFingerprint 返回 PSK 集合的指纹，与顺序和重复无关。
 func pskFingerprint(psks [][]byte) string {
@@ -95,20 +65,6 @@ func pskFingerprint(psks [][]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// verifyPSK 把输入去空白后按 base64 解码为 32 字节，与每个 PSK 做常数时间比较，不提前退出。
-func verifyPSK(input string, psks [][]byte) bool {
-	in, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(input), ""))
-	valid := err == nil && len(in) == 32
-	if !valid {
-		in = make([]byte, 32)
-	}
-	match := 0
-	for _, p := range psks {
-		match |= subtle.ConstantTimeCompare(in, p)
-	}
-	return valid && match == 1
-}
-
 func (w *Web) logf(format string, args ...any) { proxy.Logf(w.app.Logger, format, args...) }
 
 func remoteIP(r *http.Request) string {
@@ -121,7 +77,7 @@ func remoteIP(r *http.Request) string {
 
 // currentPSKs 返回当前配置的 PSK 集合；没有时按需记一条日志（只记一次，直到又有 PSK）。
 func (w *Web) currentPSKs() [][]byte {
-	psks := pskSet(w.app.Settings().WGConfig)
+	psks := auth.PSKSet(w.app.Settings().WGConfig)
 	a := w.auth
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -150,7 +106,7 @@ func (w *Web) loggedIn(r *http.Request) bool {
 	if err != nil || c.Value == "" {
 		return false
 	}
-	fp := pskFingerprint(pskSet(w.app.Settings().WGConfig))
+	fp := pskFingerprint(auth.PSKSet(w.app.Settings().WGConfig))
 	now := w.now()
 	a := w.auth
 	a.mu.Lock()
@@ -179,19 +135,9 @@ func (w *Web) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	ip := remoteIP(r)
 	now := w.now()
 	a := w.auth
+	limiter := w.app.Limiter
 
-	a.mu.Lock()
-	for k, st := range a.limits { // 清理已无意义的记录
-		if !now.Before(st.lockedUntil) && !hasRecent(st.fails, now) {
-			delete(a.limits, k)
-		}
-	}
-	locked := false
-	if st := a.limits[ip]; st != nil && now.Before(st.lockedUntil) {
-		locked = true
-	}
-	a.mu.Unlock()
-	if locked {
+	if limiter.Locked(ip, now) {
 		w.logf("远程管理: %s 登录被拒绝（已锁定）", ip)
 		writeJSON(rw, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "失败次数过多，已锁定，请稍后再试"})
 		return
@@ -210,29 +156,11 @@ func (w *Web) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, 400, map[string]any{"ok": false, "error": "请求格式错误"})
 		return
 	}
-	if !verifyPSK(d.PSK, psks) {
-		a.mu.Lock()
-		st := a.limits[ip]
-		if st == nil {
-			st = &loginState{}
-			a.limits[ip] = st
-		}
-		kept := st.fails[:0]
-		for _, t := range st.fails {
-			if now.Sub(t) < loginWindow {
-				kept = append(kept, t)
-			}
-		}
-		st.fails = append(kept, now)
-		lockedNow := len(st.fails) >= loginMaxFails
-		if lockedNow {
-			st.lockedUntil = now.Add(loginLockout)
-			st.fails = nil
-		}
-		a.mu.Unlock()
+	if !auth.VerifyPSK(d.PSK, psks) {
+		lockedNow := limiter.Fail(ip, now)
 		w.logf("远程管理: %s 登录失败", ip)
 		if lockedNow {
-			w.logf("远程管理: %s 登录失败次数过多，锁定 %v", ip, loginLockout)
+			w.logf("远程管理: %s 登录失败次数过多，锁定 %v", ip, auth.Lockout)
 		}
 		writeJSON(rw, http.StatusUnauthorized, map[string]any{"ok": false, "error": "PresharedKey 不正确"})
 		return
@@ -245,8 +173,8 @@ func (w *Web) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	}
 	token := hex.EncodeToString(buf)
 	fp := pskFingerprint(psks)
+	limiter.Success(ip)
 	a.mu.Lock()
-	delete(a.limits, ip)
 	a.syncFingerprint(fp)
 	for k, s := range a.sessions { // 顺便清理过期会话
 		if now.Sub(s.last) > sessionIdle {
@@ -261,15 +189,6 @@ func (w *Web) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	})
 	w.logf("远程管理: %s 登录成功", ip)
 	writeJSON(rw, 200, map[string]any{"ok": true})
-}
-
-func hasRecent(fails []time.Time, now time.Time) bool {
-	for _, t := range fails {
-		if now.Sub(t) < loginWindow {
-			return true
-		}
-	}
-	return false
 }
 
 func (w *Web) handleLogout(rw http.ResponseWriter, r *http.Request) {

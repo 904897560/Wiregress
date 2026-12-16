@@ -29,7 +29,71 @@ const (
 
 	// FTPListenTunnel 是 FTP listen 列表里表示“每个隧道 IP”的取值。
 	FTPListenTunnel = "tunnel"
+
+	// DefaultHTTPFilesPort 是 HTTP 文件服务的默认端口。
+	DefaultHTTPFilesPort = 8000
+
+	// Telnet Shell 的默认值和取值范围。
+	DefaultShellPort        = 2323
+	DefaultShellProgram     = "powershell"
+	DefaultShellMaxSessions = 5
+	DefaultShellIdleMin     = 30
+	MaxShellSessions        = 50
+	MaxShellIdleMin         = 1440
+
+	ShellProgramPowerShell = "powershell"
+	ShellProgramCmd        = "cmd"
 )
+
+// HTTPFilesSettings 是 HTTP 文件服务的设置。根目录、监听地址和只读沿用 FTP 段。
+type HTTPFilesSettings struct {
+	Enabled bool `json:"enabled"`
+	Port    int  `json:"port"`
+}
+
+// DefaultHTTPFiles 返回 HTTP 文件服务的默认设置（未启用）。
+func DefaultHTTPFiles() HTTPFilesSettings {
+	return HTTPFilesSettings{Port: DefaultHTTPFilesPort}
+}
+
+func (h *HTTPFilesSettings) applyDefaults() {
+	if h.Port == 0 {
+		h.Port = DefaultHTTPFilesPort
+	}
+}
+
+// ShellSettings 是隧道内 Telnet Shell 的设置。
+type ShellSettings struct {
+	Enabled        bool   `json:"enabled"`
+	Port           int    `json:"port"`
+	Program        string `json:"program"`          // powershell 或 cmd
+	MaxSessions    int    `json:"max_sessions"`     // 1-50
+	IdleTimeoutMin int    `json:"idle_timeout_min"` // 1-1440，客户端无输入多久后断开
+}
+
+// DefaultShell 返回 Telnet Shell 的默认设置（未启用）。
+func DefaultShell() ShellSettings {
+	return ShellSettings{
+		Port: DefaultShellPort, Program: DefaultShellProgram,
+		MaxSessions: DefaultShellMaxSessions, IdleTimeoutMin: DefaultShellIdleMin,
+	}
+}
+
+func (h *ShellSettings) applyDefaults() {
+	d := DefaultShell()
+	if h.Port == 0 {
+		h.Port = d.Port
+	}
+	if h.Program == "" {
+		h.Program = d.Program
+	}
+	if h.MaxSessions == 0 {
+		h.MaxSessions = d.MaxSessions
+	}
+	if h.IdleTimeoutMin == 0 {
+		h.IdleTimeoutMin = d.IdleTimeoutMin
+	}
+}
 
 // FTPSettings 是匿名 FTP 服务器的设置。JSON 标签同时用于落盘（config.json 的 ftp 段）和配置页接口。
 type FTPSettings struct {
@@ -165,6 +229,10 @@ type Settings struct {
 	RemoteAdminPort int
 	// FTP 是匿名 FTP 服务器设置。
 	FTP FTPSettings
+	// HTTPFiles 是 HTTP 文件服务设置；根目录、监听地址和只读沿用 FTP 段。
+	HTTPFiles HTTPFilesSettings
+	// Shell 是隧道内 Telnet Shell 设置。
+	Shell ShellSettings
 	// SidecarHash 是最近一次导入的同目录配置文件内容的 SHA-256（hex）。
 	SidecarHash string
 }
@@ -187,7 +255,9 @@ type file struct {
 	RemoteAdminPort int    `json:"remote_admin_port,omitempty"`
 	SidecarHash     string `json:"sidecar_hash,omitempty"`
 
-	FTP *FTPSettings `json:"ftp,omitempty"` // nil（旧配置）按默认值处理
+	FTP       *FTPSettings       `json:"ftp,omitempty"`        // nil（旧配置）按默认值处理
+	HTTPFiles *HTTPFilesSettings `json:"http_files,omitempty"` // 同上
+	Shell     *ShellSettings     `json:"shell,omitempty"`      // 同上
 }
 
 // DefaultPath 返回默认配置文件路径。
@@ -209,6 +279,8 @@ func Defaults() *Settings {
 		RemoteAdmin:     true,
 		RemoteAdminPort: DefaultRemoteAdminPort,
 		FTP:             DefaultFTP(),
+		HTTPFiles:       DefaultHTTPFiles(),
+		Shell:           DefaultShell(),
 	}
 }
 
@@ -247,6 +319,16 @@ func Load(path string) (*Settings, error) {
 		RemoteAdminPort: f.RemoteAdminPort,
 		SidecarHash:     f.SidecarHash,
 		FTP:             DefaultFTP(),
+		HTTPFiles:       DefaultHTTPFiles(),
+		Shell:           DefaultShell(),
+	}
+	if f.HTTPFiles != nil {
+		s.HTTPFiles = *f.HTTPFiles
+		s.HTTPFiles.applyDefaults()
+	}
+	if f.Shell != nil {
+		s.Shell = *f.Shell
+		s.Shell.applyDefaults()
 	}
 	if f.FTP != nil {
 		s.FTP = *f.FTP
@@ -302,6 +384,10 @@ func (s *Settings) Save(path string) error {
 	ftp := s.FTP
 	ftp.Listen = nonNil(ftp.Listen)
 	f.FTP = &ftp
+	hf := s.HTTPFiles
+	f.HTTPFiles = &hf
+	sh := s.Shell
+	f.Shell = &sh
 	var err error
 	if s.WGConfig != "" {
 		if f.WGConfigEnc, err = platform.Protect([]byte(s.WGConfig)); err != nil {
@@ -367,6 +453,12 @@ func (s *Settings) Validate() error {
 		return err
 	}
 	if err := s.validateFTP(); err != nil {
+		return err
+	}
+	if err := s.validateHTTPFiles(); err != nil {
+		return err
+	}
+	if err := s.validateShell(); err != nil {
 		return err
 	}
 	if (s.Username == "") != (s.Password == "") {
@@ -455,6 +547,12 @@ func (s *Settings) validateFTP() error {
 		for i, m := range s.Consoles {
 			others = append(others, used{fmt.Sprintf("Console 映射 #%d 的 TCP 端口", i+1), m.TCPPort})
 		}
+		if s.HTTPFiles.Enabled {
+			others = append(others, used{"HTTP 文件服务端口", s.HTTPFiles.Port})
+		}
+		if s.Shell.Enabled {
+			others = append(others, used{"Telnet Shell 端口", s.Shell.Port})
+		}
 		for _, o := range others {
 			if f.Port == o.port {
 				return fmt.Errorf("FTP 端口 %d 与%s冲突", f.Port, o.name)
@@ -474,6 +572,102 @@ func (s *Settings) validateFTP() error {
 		}
 	}
 	return nil
+}
+
+type usedPort struct {
+	name string
+	port int
+}
+
+// tunnelPorts 列出隧道 IP 上其他服务占用的端口，用于冲突检查。
+// 代理、远程管理和 Console 不论是否启用都算；HTTP 文件服务在启用且 FTP 段的监听含 tunnel 时才算。
+func (s *Settings) tunnelPorts(withHTTPFiles bool) []usedPort {
+	ports := []usedPort{{"SOCKS5 端口", s.SocksPort}, {"HTTP 代理端口", s.HTTPPort}, {"远程管理端口", s.RemoteAdminPort}}
+	for i, m := range s.Consoles {
+		ports = append(ports, usedPort{fmt.Sprintf("Console 映射 #%d 的 TCP 端口", i+1), m.TCPPort})
+	}
+	if withHTTPFiles && s.HTTPFiles.Enabled && s.FTP.HasTunnel() {
+		ports = append(ports, usedPort{"HTTP 文件服务端口", s.HTTPFiles.Port})
+	}
+	return ports
+}
+
+// checkAgainstFTP 检查 port 与 FTP 控制端口和被动范围（FTP 启用且监听含 tunnel 时）是否冲突。
+func (s *Settings) checkAgainstFTP(label string, port int) error {
+	f := s.FTP
+	if !f.Enabled || !f.HasTunnel() {
+		return nil
+	}
+	if port == f.Port {
+		return fmt.Errorf("%s %d 与 FTP 端口冲突", label, port)
+	}
+	if lo, hi, _ := ParsePassivePorts(f.PassivePorts); hi != 0 && port >= lo && port <= hi {
+		return fmt.Errorf("%s %d 落在 FTP 被动端口范围 %s 内", label, port, f.PassivePorts)
+	}
+	return nil
+}
+
+// validateHTTPFiles 检查 HTTP 文件服务设置。端口范围始终检查；冲突和根目录只在 enabled 时检查。
+func (s *Settings) validateHTTPFiles() error {
+	h := s.HTTPFiles
+	if err := checkPort("HTTP 文件服务端口", h.Port); err != nil {
+		return err
+	}
+	if !h.Enabled {
+		return nil
+	}
+	if s.FTP.HasTunnel() {
+		for _, o := range s.tunnelPorts(false) {
+			if h.Port == o.port {
+				return fmt.Errorf("HTTP 文件服务端口 %d 与%s冲突", h.Port, o.name)
+			}
+		}
+		if s.Shell.Enabled && h.Port == s.Shell.Port {
+			return fmt.Errorf("HTTP 文件服务端口 %d 与 Telnet Shell 端口冲突", h.Port)
+		}
+		if err := s.checkAgainstFTP("HTTP 文件服务端口", h.Port); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(s.FTP.Root) != "" {
+		fi, err := os.Stat(s.FTP.Root)
+		if err != nil {
+			return fmt.Errorf("HTTP 文件服务根目录 %q 不可用: %w", s.FTP.Root, err)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("HTTP 文件服务根目录 %q 不是目录", s.FTP.Root)
+		}
+	}
+	return nil
+}
+
+// validateShell 检查 Telnet Shell 设置。取值范围始终检查；端口冲突只在 enabled 时检查
+// （Shell 只监听隧道 IP，所以与所有隧道端口比较）。
+func (s *Settings) validateShell() error {
+	sh := s.Shell
+	if err := checkPort("Telnet Shell 端口", sh.Port); err != nil {
+		return err
+	}
+	switch sh.Program {
+	case ShellProgramPowerShell, ShellProgramCmd:
+	default:
+		return fmt.Errorf("Telnet Shell 程序 %q 无效（powershell 或 cmd）", sh.Program)
+	}
+	if sh.MaxSessions < 1 || sh.MaxSessions > MaxShellSessions {
+		return fmt.Errorf("Telnet Shell 最大会话数 %d 无效（1-%d）", sh.MaxSessions, MaxShellSessions)
+	}
+	if sh.IdleTimeoutMin < 1 || sh.IdleTimeoutMin > MaxShellIdleMin {
+		return fmt.Errorf("Telnet Shell 空闲超时 %d 分钟无效（1-%d）", sh.IdleTimeoutMin, MaxShellIdleMin)
+	}
+	if !sh.Enabled {
+		return nil
+	}
+	for _, o := range s.tunnelPorts(true) {
+		if sh.Port == o.port {
+			return fmt.Errorf("Telnet Shell 端口 %d 与%s冲突", sh.Port, o.name)
+		}
+	}
+	return s.checkAgainstFTP("Telnet Shell 端口", sh.Port)
 }
 
 // validateConsoles 检查所有映射（不论是否启用）。错误信息指出是第几条映射。

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"wiregress/assets/icon"
+	"wiregress/internal/auth"
 	"wiregress/internal/config"
 	"wiregress/internal/console"
 	"wiregress/internal/netinfo"
@@ -166,6 +167,20 @@ type settingsDTO struct {
 
 	// FTP 为 nil（旧页面不带该字段）时保存沿用原设置。
 	FTP *config.FTPSettings `json:"ftp,omitempty"`
+	// HTTPFiles 和 Shell 同样，为 nil 时沿用原设置。
+	HTTPFiles *config.HTTPFilesSettings `json:"http_files,omitempty"`
+	Shell     *config.ShellSettings     `json:"shell,omitempty"`
+}
+
+type httpFilesStatusDTO struct {
+	Listen    []string `json:"listen"`
+	LastError string   `json:"last_error"`
+}
+
+type shellStatusDTO struct {
+	Listen    []string `json:"listen"`
+	Sessions  int      `json:"sessions"`
+	LastError string   `json:"last_error"`
 }
 
 type consoleStatusDTO struct {
@@ -195,6 +210,9 @@ type statusDTO struct {
 	FTPListen []string `json:"ftp_listen"` // FTP 监听地址，如 10.8.0.4:21 (FTP)
 	FTPConns  int      `json:"ftp_conns"`
 	FTPError  string   `json:"ftp_error"` // 最近一次 FTP 监听失败的原因
+
+	HTTPFiles httpFilesStatusDTO `json:"http_files"`
+	Shell     shellStatusDTO     `json:"shell"`
 }
 
 func consoleStatuses(st service.Status) []consoleStatusDTO {
@@ -220,6 +238,14 @@ func (w *Web) state(withSettings bool) map[string]any {
 	if ftpListen == nil {
 		ftpListen = []string{}
 	}
+	hfListen := st.HTTPFiles.Listen
+	if hfListen == nil {
+		hfListen = []string{}
+	}
+	shellListen := st.Shell.Listen
+	if shellListen == nil {
+		shellListen = []string{}
+	}
 	out := map[string]any{
 		"status": statusDTO{
 			Running: cs.Running, Text: cs.Text, Handshake: cs.Last,
@@ -227,6 +253,8 @@ func (w *Web) state(withSettings bool) map[string]any {
 			Consoles:    consoleStatuses(st),
 			AdminListen: adminListen, SidecarFile: sidecarFile, SidecarError: sidecarErr,
 			FTPListen: ftpListen, FTPConns: st.FTP.Conns, FTPError: st.FTP.LastError,
+			HTTPFiles: httpFilesStatusDTO{Listen: hfListen, LastError: st.HTTPFiles.LastError},
+			Shell:     shellStatusDTO{Listen: shellListen, Sessions: st.Shell.Sessions, LastError: st.Shell.LastError},
 		},
 		"logs":    w.app.Log.Lines(200),
 		"version": version.String(),
@@ -243,6 +271,7 @@ func (w *Web) state(withSettings bool) map[string]any {
 		if ftp.Listen == nil {
 			ftp.Listen = []string{}
 		}
+		hf, sh := s.HTTPFiles, s.Shell
 		password := s.Password
 		if w.remote && password != "" {
 			password = wgconf.Unchanged // 远程页面不回显代理密码
@@ -260,8 +289,10 @@ func (w *Web) state(withSettings bool) map[string]any {
 
 			RemoteAdmin:     s.RemoteAdmin,
 			RemoteAdminPort: s.RemoteAdminPort,
-			HasPSK:          len(pskSet(s.WGConfig)) > 0,
+			HasPSK:          len(auth.PSKSet(s.WGConfig)) > 0,
 			FTP:             &ftp,
+			HTTPFiles:       &hf,
+			Shell:           &sh,
 		}
 	}
 	return out
@@ -309,6 +340,13 @@ func (w *Web) handleSave(rw http.ResponseWriter, r *http.Request) {
 			f.Listen = append(f.Listen, l)
 		}
 		s.FTP = f
+	}
+	if d.HTTPFiles != nil { // 缺省沿用原设置
+		s.HTTPFiles = *d.HTTPFiles
+	}
+	if d.Shell != nil { // 缺省沿用原设置
+		s.Shell = *d.Shell
+		s.Shell.Program = strings.ToLower(strings.TrimSpace(s.Shell.Program))
 	}
 	s.Consoles = make([]config.ConsoleMapping, 0, len(d.Consoles))
 	for _, m := range d.Consoles {

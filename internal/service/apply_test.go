@@ -70,6 +70,7 @@ type applyEnv struct {
 	echoAddr string // 本机回显服务，ACL 放行时可经代理访问
 	serial   *namedSerial
 	relay    *tunnel.Tunnel
+	psk      string // 两端 WireGuard 配置共用的 PresharedKey
 }
 
 func comMap(port string, tcp, baud int) config.ConsoleMapping {
@@ -86,10 +87,11 @@ func newApplyEnvWith(t *testing.T, mod func(*config.Settings, *Service)) *applyE
 	relayPriv, relayPub := genKey(t)
 	proxyPriv, proxyPub := genKey(t)
 	relayPort := freeUDPPort(t)
-	relayText := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s/24\nListenPort = %d\n\n[Peer]\nPublicKey = %s\nAllowedIPs = %s/32\n",
-		relayPriv, relayIP, relayPort, proxyPub, proxyIP)
-	proxyText := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s/24\n\n[Peer]\nPublicKey = %s\nEndpoint = 127.0.0.1:%d\nAllowedIPs = %s/32\nPersistentKeepalive = 1\n",
-		proxyPriv, proxyIP, relayPub, relayPort, relayIP)
+	psk, _ := genKey(t) // 随机的 32 字节 base64，两端共用，Telnet Shell 用它登录
+	relayText := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s/24\nListenPort = %d\n\n[Peer]\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s/32\n",
+		relayPriv, relayIP, relayPort, proxyPub, psk, proxyIP)
+	proxyText := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s/24\n\n[Peer]\nPublicKey = %s\nPresharedKey = %s\nEndpoint = 127.0.0.1:%d\nAllowedIPs = %s/32\nPersistentKeepalive = 1\n",
+		proxyPriv, proxyIP, relayPub, psk, relayPort, relayIP)
 
 	relayCfg, err := wgconf.Parse(relayText)
 	if err != nil {
@@ -134,7 +136,7 @@ func newApplyEnvWith(t *testing.T, mod func(*config.Settings, *Service)) *applyE
 	}
 	t.Cleanup(svc.Stop)
 	waitHandshake(t, svc)
-	return &applyEnv{t: t, svc: svc, set: set, rnet: relay.Net(), echoAddr: echo.Addr().String(), serial: serial, relay: relay}
+	return &applyEnv{t: t, svc: svc, set: set, psk: psk, rnet: relay.Net(), echoAddr: echo.Addr().String(), serial: serial, relay: relay}
 }
 
 // next 返回设置的副本，用来构造下一次 Apply 的输入。

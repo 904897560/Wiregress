@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"wiregress/internal/auth"
 	"wiregress/internal/config"
 	"wiregress/internal/console"
 	"wiregress/internal/logx"
@@ -28,6 +29,9 @@ type App struct {
 	NetLister func() ([]netinfo.Interface, error)
 	// ExeDir 是 exe 所在目录，配置页用它作为 FTP 根目录输入框的占位文字。
 	ExeDir string
+	// Limiter 是 PresharedKey 登录失败限速器，远程管理和 Telnet Shell 共用同一个实例。
+	// NewApp 创建；main 把同一个实例交给 service.Service。
+	Limiter *auth.Limiter
 
 	// busy 防止并发的连接/断开/保存互相踩踏。
 	busy sync.Mutex
@@ -55,7 +59,7 @@ func (a *App) Sidecar() (file, errMsg string) {
 
 // NewApp 创建 App 并登记日志脱敏项。
 func NewApp(svc *service.Service, logw *logx.Writer, logger proxy.Logger, cfgPath string, set *config.Settings) *App {
-	a := &App{Svc: svc, Log: logw, Logger: logger, CfgPath: cfgPath, set: set}
+	a := &App{Svc: svc, Log: logw, Logger: logger, CfgPath: cfgPath, set: set, Limiter: auth.NewLimiter()}
 	a.refreshSecrets()
 	return a
 }

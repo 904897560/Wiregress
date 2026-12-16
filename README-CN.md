@@ -32,7 +32,7 @@ VPN client 和 Wiregress 都是**主动连出**到中转服务器，所以现场
 
 ## 下载
 
-在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.4.0，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
+在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.5.0，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
 
 ## 典型场景：二线工程师远程接入现场管理网
 
@@ -205,7 +205,7 @@ telnet 10.8.0.4 2001
 
 Wiregress 内置一个匿名 FTP 服务器（自己实现，不依赖第三方库），用来在隧道里传文件：二线工程师把固件放到现场这台 Windows 的目录里，现场交换机、路由器、AP 用自带的 FTP 客户端拉取；或者反过来，设备把配置、日志推到这台机器上，远端再取走。
 
-- 在配置页的"FTP 服务"区块开启。默认关闭（`ftp.enabled`）。设置保存在 `config.json` 的 `ftp` 段：`enabled`、`port`（默认 21）、`listen`、`root`、`read_only`、`passive_ports`。
+- 在配置页的"文件服务（FTP / HTTP）"区块开启。默认关闭（`ftp.enabled`）。设置保存在 `config.json` 的 `ftp` 段：`enabled`、`port`（默认 21）、`listen`、`root`、`read_only`、`passive_ports`。
 - **监听地址**（`listen`，默认 `["tunnel"]`）：`tunnel` 表示每个隧道 IP；也可以写本机的 IPv4/IPv6 地址，或 `0.0.0.0`、`::`。页面上以复选框列出隧道 IP 和每块网卡的地址（来自"本机网卡"）。监听本机地址（局域网可达）时，Windows 防火墙可能弹窗。
 - **根目录**（`root`）：留空表示 exe 所在目录。所有操作限制在根目录内：`../`、绝对路径、符号链接都不能逃出根目录（用 `os.OpenRoot` 实现）。
 - **`.conf` 隐藏**：exe 所在目录里以 `.conf`（不区分大小写）结尾的文件，不会出现在 `LIST`/`NLST`/`MLSD` 里，对它们的下载、上传、删除、改名、`SIZE`、`MDTM`、`MLST` 一律返回 550。免配置分发用的 `wiregress.conf` 含有私钥，不会被 FTP 取走。子目录里的 `.conf` 不受影响；如果把根目录设成别的目录，只有 exe 目录隐藏。
@@ -237,6 +237,49 @@ ftp> put switch-backup.cfg
 - **Windows 防火墙**：监听本机网卡地址时，首次监听可能弹出 Windows 防火墙的放行提示；只监听隧道 IP 一般不会。
 - **被动端口**：如果客户端和 Wiregress 之间还隔着中转服务器的防火墙（例如 client 在中转服务器另一侧，经转发访问），需要在中转服务器上放行 FTP 控制端口和被动端口范围（所以建议显式设置 `passive_ports`，不要用系统随机端口）。
 - `.conf` 隐藏只针对 exe 所在目录里的文件；如果把别的目录的 `.conf` 放进 FTP 根目录（不是 exe 目录），它们是可见的。
+
+## HTTP 文件服务
+
+很多设备能用 HTTP 取文件但不支持 FTP，`curl` 和浏览器也比 FTP 客户端方便。Wiregress 可以把同一个根目录再通过 HTTP 提供出来（基于 `net/http` 自己实现），默认关闭。
+
+- 在配置页的"文件服务（FTP / HTTP）"区块开启。设置保存在 `config.json` 的 `http_files` 段：`enabled`（默认 false）、`port`（默认 8000）。**根目录、监听地址和只读沿用 `ftp` 段的 `root`、`listen`、`read_only`**，所以 FTP 和 HTTP 看到的永远是同一个目录；被动端口只对 FTP 有效。
+- 下载：文件支持 `GET`/`HEAD`、`Range` 和 `If-Modified-Since`；`GET` 目录返回简单的 HTML 列表（名称、大小、修改时间，没有 JavaScript），底部有上传表单（只读时不显示）；目录 URL 不以 `/` 结尾时 301 跳转。
+- 上传：`PUT /路径/文件` 新建（201）或覆盖（204），父目录必须存在（否则 409）；对目录 `POST` 一个 `multipart/form-data` 表单，字段 `file`（可多个）上传到该目录，完成后 303 跳回。上传的文件名只取 base，空名、`.`、`..`、含 `\` 的名字会被拒绝。上传先写到目标目录里的临时文件（`.wiregress-upload-*`，列表里不显示），写完再 rename 覆盖目标，所以传输中断不会留下残缺文件，也不会损坏已有文件。
+- 只读模式：`PUT`、`POST` 返回 403，其他方法返回 405。
+- 限制在根目录内：所有文件访问都经 `os.OpenRoot`，`../`、`%2e%2e/` 和符号链接都不能逃出根目录。exe 所在目录里的 `.conf`（不区分大小写，包括指向它们的链接）不出现在列表里，访问返回 404，向该名字上传返回 403，规则与 FTP 相同。
+- 日志记录远端地址、方法、路径、状态码和字节数。
+- 与 FTP 一样：**匿名、明文、不受 ACL 约束、默认可读可写**，只在服务运行时可用；监听本机地址时 Windows 防火墙可能弹窗。保存时热更新：先打开新监听，成功后才关闭旧的，不重连隧道。
+- 隧道 IP 上的端口不能与 SOCKS5、HTTP 代理、Console、远程管理和 FTP 的端口（含 FTP 被动端口范围）冲突，配置校验会指出是哪一个。
+
+```bash
+# 交换机拉取固件（隧道 IP 是 10.8.0.4，固件在 exe 目录里）
+switch# copy http://10.8.0.4:8000/firmware.bin flash:
+
+# 远端
+curl -T switch-backup.cfg http://10.8.0.4:8000/
+curl -O http://10.8.0.4:8000/firmware.bin
+# 或者用浏览器打开 http://10.8.0.4:8000/，用页面底部的表单上传
+```
+
+## Telnet Shell
+
+有时二线工程师需要在现场这台 Windows 上敲命令（查路由表、ping 设备、重启服务）。Telnet Shell 在隧道里提供一个 Telnet 登录的 PowerShell 或 cmd 会话。默认关闭，**仅 Windows**。
+
+- 在配置页的"Telnet Shell"区块开启。设置保存在 `config.json` 的 `shell` 段：`enabled`（默认 false）、`port`（默认 2323）、`program`（`powershell` 或 `cmd`）、`max_sessions`（1–50，默认 5）、`idle_timeout_min`（1–1440，默认 30）。
+- 连接：`telnet <隧道IP> 2323`，例如 `telnet 10.8.0.4 2323`。需要支持 **NAWS（窗口大小）和 UTF-8** 的客户端，例如 Telnet 模式下的 PuTTY、SecureCRT；窗口大小会应用到控制台，拖动窗口时同步变化。
+- 登录：提示 `PresharedKey: `（不回显，支持退格），粘贴当前 WireGuard 配置里任意一个 `[Peer]` 的 **PresharedKey**，与登录远程管理用的是同一个密钥。错 3 次断开。配置里没有 PresharedKey 时无法登录（提示"当前配置没有 PresharedKey，无法登录"）。
+- 限速：与远程管理**共用同一个限速器**：同一远端 IP 1 分钟内失败 5 次锁定 5 分钟，在一边触发的锁定对另一边同样生效。
+- 只监听隧道 IP，不监听本机地址，不受出站 ACL 约束。
+- Shell 是真正的控制台（ConPTY），工作目录是 exe 所在目录，进程树放在 Job Object 里，会话结束时一并杀掉。PowerShell 和 cmd 启动时都设为 UTF-8 输出。连接数（含还没登录完的）达到 `max_sessions` 后拒绝新连接；客户端超过 `idle_timeout_min` 分钟没有输入就断开（Shell 的输出不算活动）；Shell 退出或连接断开时，另一端随之关闭。
+- 热更新：Shell 设置有任何变化，旧会话会收到"Shell 配置已修改，连接已断开"并断开，新设置立即生效，不重连隧道。日志记录登录成功、失败、锁定，以及会话的开始和结束（远端地址、时长），不记录输入输出内容，也不记录密钥。
+
+**风险：通过登录的人可以以运行 Wiregress 的 Windows 用户身份执行任意命令。** 拿到 conf 文件的人就知道 PresharedKey。会话是 WireGuard 隧道内的明文 Telnet。非必要请保持关闭，并用中转服务器的防火墙限制谁能访问这个端口。
+
+```bash
+telnet 10.8.0.4 2323
+PresharedKey: <粘贴 PresharedKey>
+PS C:\wiregress> ipconfig /all
+```
 
 ## 中转服务器侧配置示例
 
@@ -360,6 +403,9 @@ internal/proxy      公共工具；socks5/、httpproxy/ 两个代理
 internal/acl        出站 ACL 与带检查的 Dialer
 internal/console    COM 口到 Telnet 的映射（Telnet 协商、共享会话、串口枚举）
 internal/ftpd       匿名 FTP 服务器（os.Root 限制在根目录内，.conf 隐藏）
+internal/httpfiles  匿名 HTTP 文件服务（与 FTP 共用根目录和隐藏规则；上传先写临时文件再 rename）
+internal/shell      Telnet Shell（PresharedKey 登录，Windows 上用 ConPTY）
+internal/auth       远程管理和 Telnet Shell 共用的 PresharedKey 校验与登录失败限速
 internal/netinfo    本机网卡信息（Windows 用 GetAdaptersAddresses）
 internal/service    把隧道与代理、Console 映射组合起来；含端到端集成测试
 internal/config     config.json 读写（加密）
@@ -381,7 +427,9 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 - 私钥通过 DPAPI 绑定到当前 Windows 用户，但同一用户下运行的恶意程序同样可以解密。
 - **`wiregress.conf` 里是明文私钥。** 只发给可信的人，任务结束后删除副本。
 - **FTP 是匿名、明文的，默认可读可写。** 能连上监听地址的主机都能上传和删除根目录里的文件，ACL 对它不生效。只需要下载就勾选"只读"，非必要不要监听 `0.0.0.0` 或本机网卡地址。
-- **拿到 conf 文件的人也就知道了 PresharedKey，同样可以登录远程管理**（配置里有 PresharedKey，且对方能通过隧道访问 9090 端口时）。
+- **HTTP 文件服务同样是匿名、明文的，默认可读可写**，并且与 FTP 共用根目录、监听地址和只读设置。能连上的主机都能上传并覆盖根目录里的文件。
+- **拿到 conf 文件的人也就知道了 PresharedKey，同样可以登录远程管理和 Telnet Shell**（配置里有 PresharedKey，且对方能通过隧道访问 9090 / 2323 端口时）。
+- **通过 PresharedKey 登录 Telnet Shell 的人，可以以运行 Wiregress 的 Windows 用户身份执行任意命令。** 它是隧道内的明文 Telnet，和远程管理共用登录限速。非必要不要开启，并用中转服务器的防火墙只允许二线工程师的地址访问它的端口。
 - 远程管理拥有对 Wiregress 的全部控制权。建议在中转服务器的防火墙上只允许二线工程师的地址访问 Wiregress 隧道 IP 的 9090 端口。
 - **远程管理是隧道内的明文 HTTP，没有 TLS。** 链路由 WireGuard 加密，但中转服务器和隧道两端能看到流量的人都需要是可信的。
 
@@ -398,6 +446,8 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 - 免配置分发：存在 `wiregress.conf` 时只使用它，它无效也不会退回到其他 `.conf`；哈希没变时不会覆盖本机修改。
 - 远程管理：只有 HTTP，没有 TLS；会话和登录限速计数只在内存里，程序重启后清空；WireGuard 配置里没有 PresharedKey 时无法使用。
 - FTP：只有明文匿名，没有 FTPS/SFTP，也没有用户和权限；`PASV` 只支持 IPv4 控制连接（IPv6 请用 `EPSV`）；上传直接写目标文件，没有临时文件，传输中断会留下不完整的文件；`.conf` 隐藏只针对 exe 所在目录。重新启用或换回刚关闭的隧道端口时，netstack 可能因端口上还有旧连接而拒绝监听，稍后再保存即可。
+- HTTP 文件服务：只有明文匿名 HTTP，没有 HTTPS 和认证，不支持 `DELETE`/`MKCOL`/WebDAV（其他方法返回 405）；上传没有大小限制，磁盘写满时返回 500；不能创建目录，只能上传到已存在的目录。
+- Telnet Shell：仅 Windows（其他系统回复"仅支持 Windows"并断开）；需要支持 NAWS 和 UTF-8 的 Telnet 客户端，不支持 NAWS 的客户端使用 120x30；PresharedKey 在隧道内以明文 Telnet 输入；ConPTY、Job Object 和 PowerShell/cmd 的启动代码只经过交叉编译和 vet，没有在真实 Windows 上运行过，会话逻辑用假进程测试；登录失败计数只在内存里，程序重启后清空。
 - 本机网卡信息：非 Windows 上只有基础字段（没有网关、DNS、DHCP）；"虚拟接口"是按接口类型和名称/描述里的关键字推测的，可能不准。
 - 同目录配置文件无效时，托盘只在菜单行和提示里显示（托盘库不支持气泡通知）。托盘新增的菜单行只经过交叉编译和 vet，尚未在真实 Windows 上运行。
 

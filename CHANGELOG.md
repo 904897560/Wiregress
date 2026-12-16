@@ -2,6 +2,26 @@
 
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.0] - 2026-12-16
+
+### 新增
+
+- HTTP 文件服务（新增 `internal/httpfiles`）：默认关闭，`config.json` 的 `http_files` 段（`enabled`、`port` 默认 8000）。根目录、监听地址和只读沿用 `ftp` 段的 `root`、`listen`、`read_only`。`GET`/`HEAD` 支持 `Range` 和 `If-Modified-Since`；`GET` 目录返回简单 HTML 列表（HTML 转义，无 JS，只读时不显示上传表单），目录 URL 不带 `/` 时 301；`PUT` 新建 201、覆盖 204，父目录不存在 409；对目录 `POST` multipart 表单（字段 `file`，可多个）后 303 跳回。文件名只取 base，拒绝空名、`.`、`..` 和含 `\` 的名字。上传先写同目录临时文件（`.wiregress-upload-*`，列表隐藏）再 rename，中断或出错时删除临时文件。只读时 `PUT`/`POST` 403，其他方法 405。所有文件访问经 `os.OpenRoot`，`../`、`%2e%2e/` 和符号链接不能逃出根目录；exe 目录里的 `*.conf`（含指向它们的链接）不出现在列表、访问 404、上传 403。匿名、明文、不受 ACL 约束，日志带远端地址、方法、路径、状态码和字节数。
+- HTTP 文件服务的生命周期和热更新同 FTP：随服务启动停止，监听失败整体回滚；根目录和只读变化就地更新；端口或监听地址变化时先打开新监听、成功后才关闭旧的，失败保持旧设置；不重连隧道。`service.Status` 新增 `HTTPFiles{Listen, LastError}`。
+- Telnet Shell（新增 `internal/shell`）：默认关闭，`config.json` 的 `shell` 段（`enabled`、`port` 默认 2323、`program` 为 `powershell` 或 `cmd`、`max_sessions` 默认 5（1–50）、`idle_timeout_min` 默认 30（1–1440））。只监听隧道 IP；连接后协商 ECHO/SGA/BINARY/NAWS，用 PresharedKey 登录（不回显、支持退格、60 秒超时、错 3 次断开）。配置没有 PresharedKey 时提示并断开。登录后在 ConPTY 里启动 PowerShell 或 cmd（工作目录为 exe 目录，放入 Job Object，UTF-8 输出），支持 NAWS 窗口大小（含登录前收到的），CR LF/CR NUL 转为 CR，输出 0xFF 转义。会话数上限、客户端空闲超时（shell 输出不算）、进程退出或连接断开时互相清理（断开则 Kill 进程）。Shell 设置变化时旧会话收到"Shell 配置已修改，连接已断开"，新设置立即生效，端口相同则复用监听器，不重连隧道。日志记录登录成功、失败、锁定和会话起止，不记录输入输出和密钥。`service.Status` 新增 `Shell{Listen, Sessions, LastError}`；`service.Service` 新增可注入的 `Limiter` 和 `Spawner`。
+- 认证抽取（新增 `internal/auth`）：`PSKSet`、`VerifyPSK` 和按 IP 的登录失败限速 `Limiter`（`Locked`、`Fail`、`Success`，时间由调用者传入）从 `internal/ui/remote.go` 抽出。远程管理和 Telnet Shell 共用同一个 `Limiter` 实例（`ui.App.Limiter`，main 注入 `service.Service.Limiter`），所以任一入口触发的锁定对另一个也生效。
+- `internal/console` 的 Telnet 输入过滤器导出为 `InputFilter`，新增 `OnNAWS`（解析 `IAC SB NAWS … IAC SE`）和 `CRLFToCR` 两个可选项，Console 映射的行为不变。
+- 配置校验：`http_files.port` 和 `shell.port` 1–65535；`shell.program` 只能是 `powershell`/`cmd`，`max_sessions` 1–50，`idle_timeout_min` 1–1440（始终检查）。启用时端口不能与 SOCKS、HTTP 代理、Console、远程管理、FTP 控制端口和被动范围、HTTP 文件服务（监听含 `tunnel`）、Shell 的端口冲突；HTTP 文件服务启用且 `ftp.root` 非空时必须是已存在的目录。FTP 的校验相应检查与 `http_files`、`shell` 端口的冲突。旧配置缺这两段或缺字段时填默认值。
+- 页面：原"FTP 服务"区块改名"文件服务（FTP / HTTP）"，增加 HTTP 开关和端口及 HTTP 示例；新增"Telnet Shell"区块（开关、端口、程序、最大会话数、空闲超时、风险警告、没有 PresharedKey 的提示）；状态区增加 HTTP 文件监听和错误、Shell 监听、会话数和错误。`api/save` 新增可选的 `http_files`、`shell`（缺省沿用原设置）；`api/state`/`api/status` 新增 `http_files{listen, last_error}` 和 `shell{listen, sessions, last_error}`。本机和远程页面共用。
+
+### 已知限制
+
+- HTTP 文件服务只有明文匿名 HTTP，没有 HTTPS、认证和 WebDAV；上传没有大小限制，不能创建目录。
+- Telnet Shell 仅 Windows。能通过登录的人可以以运行 Wiregress 的 Windows 用户身份执行任意命令；拿到 conf 文件的人知道 PresharedKey。会话是隧道内的明文 Telnet，需要支持 NAWS 和 UTF-8 的客户端（不支持 NAWS 时为 120x30）。
+- ConPTY、Job Object 和 PowerShell/cmd 的启动代码只经过交叉编译和 `go vet`，没有在真实 Windows 上运行过；会话逻辑用假进程测试。
+- 登录失败计数只在内存里，程序重启后清空。
+- 与 FTP 一样，刚关闭的隧道端口上还有旧连接时，短时间内重新启用它可能失败，稍后再保存即可。
+
 ## [0.4.0] - 2026-12-14
 
 ### 新增

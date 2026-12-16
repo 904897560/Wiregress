@@ -18,11 +18,13 @@ import (
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
 	"wiregress/internal/acl"
+	"wiregress/internal/auth"
 	"wiregress/internal/config"
 	"wiregress/internal/console"
 	"wiregress/internal/proxy"
 	"wiregress/internal/proxy/httpproxy"
 	"wiregress/internal/proxy/socks5"
+	"wiregress/internal/shell"
 	"wiregress/internal/tunnel"
 	"wiregress/internal/wgconf"
 )
@@ -41,6 +43,21 @@ type Status struct {
 	Consoles      []console.Status
 	AdminListen   []string // 远程管理页面地址，如 "http://10.8.0.4:9090/"
 	FTP           FTPStatus
+	HTTPFiles     HTTPFilesStatus
+	Shell         ShellStatus
+}
+
+// HTTPFilesStatus 是 HTTP 文件服务的运行状态。
+type HTTPFilesStatus struct {
+	Listen    []string // 如 "10.8.0.2:8000 (HTTP 文件)"
+	LastError string   // 最近一次监听或热更新失败的原因
+}
+
+// ShellStatus 是 Telnet Shell 的运行状态。
+type ShellStatus struct {
+	Listen    []string // 如 "10.8.0.2:2323 (Shell)"
+	Sessions  int      // 当前连接数（含尚未登录的）
+	LastError string
 }
 
 // FTPStatus 是 FTP 服务器的运行状态。
@@ -98,6 +115,10 @@ type Service struct {
 	// ExeDir 是 exe 所在目录：FTP 根目录为空时使用它，其中的 *.conf 文件在 FTP 里隐藏。
 	// 为空时 FTP 不隐藏任何文件，且必须显式设置根目录。
 	ExeDir string
+	// Limiter 是 Telnet Shell 登录失败限速器，应与远程管理共用同一个实例；nil 表示不限速。
+	Limiter *auth.Limiter
+	// Spawner 创建 shell 进程，nil 表示真实实现（Windows 上是 ConPTY，测试可替换）。
+	Spawner shell.Spawner
 
 	log   proxy.Logger
 	conns proxy.Counter
@@ -118,8 +139,14 @@ type Service struct {
 	adminLs  []*listener
 	consoles []*consoleEntry
 	ftp      *ftpState
+	httpf    *httpState
+	shell    *shellEntry
 
-	ftpErr atomic.Pointer[string] // 最近一次 FTP 失败的原因，nil 表示没有
+	ftpErr   atomic.Pointer[string] // 最近一次 FTP 失败的原因，nil 表示没有
+	httpErr  atomic.Pointer[string] // HTTP 文件服务
+	shellErr atomic.Pointer[string] // Telnet Shell
+	// psks 是当前已应用配置的 PresharedKey 集合，Telnet Shell 每次认证时读取；不经过 mu。
+	psks atomic.Pointer[[][]byte]
 }
 
 // ListSerialPorts 列出系统串口，使用注入的 SerialLister（没有则用真实实现）。
@@ -290,12 +317,16 @@ func (s *Service) startLocked(ctx context.Context, set *config.Settings) error {
 	}
 
 	s.setFTPErr(nil)
+	s.setHTTPErr(nil)
+	s.setShellErr(nil)
 	tun := tunnel.New(s.log)
 	if err := tun.Start(ctx, cfg, s.Resolver); err != nil {
 		return err
 	}
 	s.tun, s.tnet, s.cfg = tun, tun.Net(), cfg
 	s.applied = cloneSettings(set)
+	psks := auth.PSKSet(set.WGConfig)
+	s.psks.Store(&psks)
 	s.rules = a
 	s.dialer = &acl.Dialer{ACL: a, Dialer: &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}}
 	s.socks = &socks5.Server{Dialer: s.dialer, Username: set.Username, Password: set.Password, Log: s.log}
@@ -347,6 +378,28 @@ func (s *Service) startLocked(ctx context.Context, set *config.Settings) error {
 		proxy.Logf(s.log, "FTP 监听: %v", st.listenDesc())
 	}
 
+	// HTTP 文件服务：与 FTP 共用根目录、监听地址和只读；匿名，不受出站 ACL 约束。
+	if set.HTTPFiles.Enabled {
+		st, err := s.openHTTPFilesLocked(set)
+		if err != nil {
+			s.setHTTPErr(err)
+			return fail(err)
+		}
+		s.httpf = st
+		proxy.Logf(s.log, "HTTP 文件服务监听: %v", st.listenDesc())
+	}
+
+	// Telnet Shell：只监听隧道 IP，不受出站 ACL 约束；认证用 PresharedKey。
+	if set.Shell.Enabled {
+		e, err := s.openShellLocked(set.Shell)
+		if err != nil {
+			s.setShellErr(err)
+			return fail(err)
+		}
+		s.shell = e
+		proxy.Logf(s.log, "Telnet Shell 监听: %v", s.shellDescLocked())
+	}
+
 	proxy.Logf(s.log, "已连接，代理监听: %v", s.listenDescLocked())
 	if len(consoleDesc) > 0 {
 		proxy.Logf(s.log, "Console 监听: %v", consoleDesc)
@@ -377,6 +430,14 @@ func (s *Service) teardownLocked() {
 	if s.ftp != nil {
 		s.ftp.close()
 		s.ftp = nil
+	}
+	if s.httpf != nil {
+		s.httpf.close()
+		s.httpf = nil
+	}
+	if s.shell != nil {
+		s.shell.close("")
+		s.shell = nil
 	}
 	if s.admin != nil {
 		s.admin.Close()
@@ -521,6 +582,16 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 
 	// FTP：监听集合不变时就地更新 Server；否则只打开新增的监听器，提交后才关闭多余的。
 	if m, change, ok := s.ftpMove(old.FTP, set.FTP); ok {
+		moves = append(moves, m)
+		changes = append(changes, change)
+	}
+
+	// HTTP 文件服务和 Telnet Shell。
+	if m, change, ok := s.httpFilesMove(old, set); ok {
+		moves = append(moves, m)
+		changes = append(changes, change)
+	}
+	if m, change, ok := s.shellMove(old.Shell, set.Shell); ok {
 		moves = append(moves, m)
 		changes = append(changes, change)
 	}
@@ -689,6 +760,15 @@ func (s *Service) Status() Status {
 	if e := s.ftpErr.Load(); e != nil {
 		ftp.LastError = *e
 	}
+	hf := HTTPFilesStatus{Listen: []string{}}
+	if e := s.httpErr.Load(); e != nil {
+		hf.LastError = *e
+	}
+	sh := ShellStatus{Listen: []string{}}
+	if e := s.shellErr.Load(); e != nil {
+		sh.LastError = *e
+	}
+	var shellSrv *shell.Server
 	if tun != nil {
 		listen = s.listenDescLocked()
 		adminListen = s.adminDescLocked()
@@ -699,10 +779,20 @@ func (s *Service) Status() Status {
 			ftp.Listen = s.ftp.listenDesc()
 			ftp.Conns = s.ftp.srv.Status().Conns
 		}
+		if s.httpf != nil {
+			hf.Listen = s.httpf.listenDesc()
+		}
+		if s.shell != nil {
+			sh.Listen = s.shellDescLocked()
+			shellSrv = s.shell.srv.Load()
+		}
 	}
 	s.mu.Unlock()
+	if shellSrv != nil {
+		sh.Sessions = shellSrv.Status().Sessions
+	}
 	if tun == nil {
-		return Status{FTP: ftp} // 没有运行时仍带上最近的 FTP 错误（例如启动因 FTP 失败）
+		return Status{FTP: ftp, HTTPFiles: hf, Shell: sh} // 没有运行时仍带上最近的错误（例如启动因这些服务失败）
 	}
 	consoles := make([]console.Status, 0, len(hubs))
 	for _, h := range hubs {
@@ -719,6 +809,8 @@ func (s *Service) Status() Status {
 		Consoles:      consoles,
 		AdminListen:   adminListen,
 		FTP:           ftp,
+		HTTPFiles:     hf,
+		Shell:         sh,
 	}
 }
 

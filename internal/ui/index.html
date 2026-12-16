@@ -12,6 +12,7 @@
   section { background: #fff; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
   h2 { font-size: 15px; margin: 0 0 10px; }
   label { display: block; margin: 8px 0 2px; color: #555; }
+  select#sh-program { width: 100%; background: #fff; }
   input[type=text], input[type=number], textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccd; border-radius: 4px; font: 13px Consolas, Menlo, monospace; }
   textarea { min-height: 150px; }
   textarea.small { min-height: 70px; }
@@ -83,6 +84,11 @@
     <div>FTP 监听</div><div id="st-ftp-listen">-</div>
     <div>FTP 连接数</div><div id="st-ftp-conns">-</div>
     <div>FTP 错误</div><div id="st-ftp-err">-</div>
+    <div>HTTP 文件监听</div><div id="st-hf-listen">-</div>
+    <div>HTTP 文件错误</div><div id="st-hf-err">-</div>
+    <div>Shell 监听</div><div id="st-sh-listen">-</div>
+    <div>Shell 会话数</div><div id="st-sh-sessions">-</div>
+    <div>Shell 错误</div><div id="st-sh-err">-</div>
   </div>
   <p>
     <button id="btn-connect" class="primary">连接</button>
@@ -135,12 +141,17 @@
 </section>
 
 <section>
-  <h2>FTP 服务</h2>
-  <p class="hint">匿名可访问（可读可写时任何能连上的主机都能上传和删除文件）。根目录下的 .conf 文件会被隐藏。监听本机网卡时 Windows 防火墙可能弹窗。</p>
+  <h2>文件服务（FTP / HTTP）</h2>
+  <p class="hint">匿名可访问（可读可写时任何能连上的主机都能上传和删除文件）。根目录下的 .conf 文件会被隐藏。监听本机网卡时 Windows 防火墙可能弹窗。FTP 和 HTTP 共用监听地址、根目录和只读设置，HTTP 是明文，上传会覆盖同名文件。HTTP 示例：<code>curl -T file http://&lt;地址&gt;:8000/</code>，交换机上 <code>copy http://&lt;地址&gt;:8000/firmware.bin flash:</code>，浏览器打开目录页可以上传。</p>
   <label class="chk"><input type="checkbox" id="ftp-enable"> 启用 FTP 服务</label>
   <div class="row">
-    <div><label for="ftp-port">端口</label><input type="number" id="ftp-port" min="1" max="65535"></div>
-    <div><label for="ftp-passive">被动端口范围（留空由系统选择）</label><input type="text" id="ftp-passive" placeholder="50000-50100" autocomplete="off" spellcheck="false"></div>
+    <div><label for="ftp-port">FTP 端口</label><input type="number" id="ftp-port" min="1" max="65535"></div>
+    <div><label for="ftp-passive">被动端口范围（仅 FTP；留空由系统选择）</label><input type="text" id="ftp-passive" placeholder="50000-50100" autocomplete="off" spellcheck="false"></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="hf-enable"> 启用 HTTP 文件服务</label>
+  <div class="row">
+    <div><label for="hf-port">HTTP 端口</label><input type="number" id="hf-port" min="1" max="65535"></div>
+    <div></div>
   </div>
   <label for="ftp-root">根目录</label>
   <input type="text" id="ftp-root" autocomplete="off" spellcheck="false">
@@ -148,6 +159,23 @@
   <label>监听地址</label>
   <div id="ftp-listen"></div>
   <p class="hint">“隧道 IP”只在 WireGuard 隧道内可访问；勾选本机网卡地址或 0.0.0.0 会让局域网内的主机也能访问。</p>
+</section>
+
+<section>
+  <h2>Telnet Shell</h2>
+  <p class="hint">在隧道 IP 上提供 Telnet 登录（明文），用 WireGuard 配置里任意一个 [Peer] 的 PresharedKey 认证，与远程管理共用登录失败限速。需要支持 NAWS 和 UTF-8 的 Telnet 客户端。仅 Windows。</p>
+  <p class="msg err">能通过认证的人可以以当前 Windows 用户身份执行任意命令。拿到 conf 文件的人知道 PresharedKey。</p>
+  <label class="chk"><input type="checkbox" id="sh-enable"> 启用 Telnet Shell</label>
+  <div class="row">
+    <div><label for="sh-port">端口</label><input type="number" id="sh-port" min="1" max="65535"></div>
+    <div><label for="sh-program">程序</label>
+      <select id="sh-program"><option value="powershell">PowerShell</option><option value="cmd">CMD</option></select></div>
+  </div>
+  <div class="row">
+    <div><label for="sh-max">最大会话数（1-50）</label><input type="number" id="sh-max" min="1" max="50"></div>
+    <div><label for="sh-idle">空闲超时（分钟，1-1440）</label><input type="number" id="sh-idle" min="1" max="1440"></div>
+  </div>
+  <p id="sh-nopsk" class="msg err" hidden>没有 PresharedKey，Telnet Shell 无法登录</p>
 </section>
 
 <section>
@@ -232,6 +260,16 @@ function showStatus(st) {
   const fe = $("st-ftp-err");
   fe.textContent = st.ftp_error || "-";
   fe.style.color = st.ftp_error ? "#b91c1c" : "";
+  const hf = st.http_files || {}, sh = st.shell || {};
+  $("st-hf-listen").textContent = (hf.listen || []).join("，") || "-";
+  const he = $("st-hf-err");
+  he.textContent = hf.last_error || "-";
+  he.style.color = hf.last_error ? "#b91c1c" : "";
+  $("st-sh-listen").textContent = (sh.listen || []).join("，") || "-";
+  $("st-sh-sessions").textContent = (sh.listen || []).length ? sh.sessions : "-";
+  const se = $("st-sh-err");
+  se.textContent = sh.last_error || "-";
+  se.style.color = sh.last_error ? "#b91c1c" : "";
 }
 
 // ---- 本机网卡 ----
@@ -341,6 +379,16 @@ function collectFtp() {
     enabled: $("ftp-enable").checked, port: parseInt($("ftp-port").value, 10) || 0,
     listen: [...ftpSel], root: $("ftp-root").value.trim(),
     read_only: $("ftp-ro").checked, passive_ports: $("ftp-passive").value.trim(),
+  };
+}
+function collectHttpFiles() {
+  return { enabled: $("hf-enable").checked, port: parseInt($("hf-port").value, 10) || 0 };
+}
+function collectShell() {
+  return {
+    enabled: $("sh-enable").checked, port: parseInt($("sh-port").value, 10) || 0,
+    program: $("sh-program").value, max_sessions: parseInt($("sh-max").value, 10) || 0,
+    idle_timeout_min: parseInt($("sh-idle").value, 10) || 0,
   };
 }
 
@@ -459,10 +507,19 @@ function fill(s) {
   $("ftp-ro").checked = !!f.read_only; $("ftp-passive").value = f.passive_ports || "";
   ftpSel = new Set(f.listen && f.listen.length ? f.listen : ["tunnel"]);
   renderFtpListen();
+  const h = s.http_files || { enabled: false, port: 8000 };
+  $("hf-enable").checked = !!h.enabled; $("hf-port").value = h.port;
+  const sh = s.shell || { enabled: false, port: 2323, program: "powershell", max_sessions: 5, idle_timeout_min: 30 };
+  $("sh-enable").checked = !!sh.enabled; $("sh-port").value = sh.port; $("sh-program").value = sh.program || "powershell";
+  $("sh-max").value = sh.max_sessions; $("sh-idle").value = sh.idle_timeout_min;
   updateAuthWarn(); updatePskHint();
 }
 // 只要有任何一行 PresharedKey = 值（包括 <unchanged>），就认为配置里有 PSK。
-function updatePskHint() { $("ra-nopsk").hidden = /^\s*presharedkey\s*=\s*\S/im.test($("wg").value); }
+function updatePskHint() {
+  const has = /^\s*presharedkey\s*=\s*\S/im.test($("wg").value);
+  $("ra-nopsk").hidden = has;
+  $("sh-nopsk").hidden = has;
+}
 $("wg").oninput = updatePskHint;
 function collect() {
   return {
@@ -471,6 +528,7 @@ function collect() {
     http_port: parseInt($("http-port").value, 10) || 0, username: $("user").value, password: $("pass").value,
     acl_allow: $("acl-allow").value, acl_deny: $("acl-deny").value, auto_connect: $("auto").checked,
     consoles: collectConsoles(), ftp: collectFtp(),
+    http_files: collectHttpFiles(), shell: collectShell(),
   };
 }
 async function poll() {

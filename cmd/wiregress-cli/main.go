@@ -133,6 +133,7 @@ func run() error {
 	} else if sidecarErr != nil {
 		app.SetSidecar("", sidecarErr.Error())
 	}
+	svc.Limiter = app.Limiter // 远程管理和 Telnet Shell 共用同一个登录限速器
 	svc.AdminHandler = ui.NewRemoteWeb(app).Handler()
 
 	if *withWeb {

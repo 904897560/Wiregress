@@ -9,7 +9,7 @@
       "0409": {
         "identity": {
           "name": "Wiregress",
-          "version": "0.4.0.0"
+          "version": "0.5.0.0"
         },
         "description": "Wiregress",
         "minimum-os": "win7",
@@ -33,19 +33,19 @@
     "#1": {
       "0000": {
         "fixed": {
-          "file_version": "0.4.0.0",
-          "product_version": "0.4.0.0"
+          "file_version": "0.5.0.0",
+          "product_version": "0.5.0.0"
         },
         "info": {
           "0409": {
             "CompanyName": "",
             "FileDescription": "Wiregress",
-            "FileVersion": "0.4.0.0",
+            "FileVersion": "0.5.0.0",
             "InternalName": "wiregress",
             "LegalCopyright": "",
             "OriginalFilename": "wiregress.exe",
             "ProductName": "Wiregress",
-            "ProductVersion": "0.4.0.0"
+            "ProductVersion": "0.5.0.0"
           }
         }
       }
