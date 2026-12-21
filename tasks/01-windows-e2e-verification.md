@@ -25,4 +25,4 @@
 - GitHub Release：`https://github.com/904897560/Wiregress/releases/tag/v0.5.0`
 
 ## 交接备注
-- 实测中发现的问题按 `docs/CHANGE-*.md` 流程修复，并在本任务单与 [docs/STATUS.md](/Users/hollis/Documents/ChatGPT/Wiregress/docs/STATUS.md) 更新结论。
+- 实测中发现的问题按 `docs/CHANGE-*.md` 流程修复，并在本任务单与 [docs/STATUS.md](../docs/STATUS.md) 更新结论。

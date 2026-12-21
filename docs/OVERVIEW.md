@@ -16,9 +16,9 @@
 - **Telnet Shell**：默认关闭，只监听隧道 IP（默认 `2323`），与远程管理共用 PSK 认证与限速器；Windows 下通过 ConPTY + Job Object 启动 PowerShell 或 CMD（UTF-8，支持 NAWS）。
 
 ## 关键目录与入口
-- [SPEC.md](/Users/hollis/Documents/ChatGPT/Wiregress/SPEC.md)：完整需求与验收规格。
-- [README.md](/Users/hollis/Documents/ChatGPT/Wiregress/README.md) / [README-CN.md](/Users/hollis/Documents/ChatGPT/Wiregress/README-CN.md)：英文默认文档与中文文档。
-- [CHANGELOG.md](/Users/hollis/Documents/ChatGPT/Wiregress/CHANGELOG.md)：各版本变更与已知限制。
+- [SPEC.md](../SPEC.md)：完整需求与验收规格。
+- [README.md](../README.md) / [README-CN.md](../README-CN.md)：英文默认文档与中文文档。
+- [CHANGELOG.md](../CHANGELOG.md)：各版本变更与已知限制。
 - `cmd/wiregress` / `cmd/wiregress-cli`：Windows GUI 托盘入口与无 GUI 测试 CLI。
 - `internal/`：`wgconf`、`tunnel`、`acl`、`proxy`、`console`、`netinfo`、`ftpd`、`httpfiles`、`auth`、`shell`、`service`、`config`、`platform`、`logx`、`ui`、`version`。
 - `assets/icon/`：Figma 导出的双状态图标（青色已连接、灰色未连接）及打包 `.ico`。

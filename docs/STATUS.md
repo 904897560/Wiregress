@@ -3,7 +3,7 @@
 最后更新：2026-12-18（以项目已有提交与发布状态整理）
 
 ## 当前版本与仓库状态
-- 当前版本：`0.5.0`（[VERSION](/Users/hollis/Documents/ChatGPT/Wiregress/VERSION)），`main` 与远端 `origin/main` 对齐于 `69775ee`（tag `v0.5.0`）。
+- 当前版本：`0.5.0`（[VERSION](../VERSION)），`main` 与远端 `origin/main` 对齐于 `69775ee`（tag `v0.5.0`）。
 - 已发布 GitHub Releases：
   - `v0.5.0`（Latest）：HTTP 文件服务 + Telnet Shell（ConPTY + PSK 认证）。
   - `v0.4.0`：本机网卡信息卡片 + 匿名 FTP 服务器。
@@ -26,8 +26,8 @@
   - ConPTY + Job Object 启动 PowerShell/CMD、UTF-8 中文输出、NAWS 窗口缩放与断连清理进程树。
   - 现场交换机实际经 HTTP/FTP 拉取镜像与上传文件。
 - **发布方式**：目前所有 Release zip 均在本机打包上传，尚未配置 GitHub Actions 自动构建发布。
-- **已知限制**：详见 [CHANGELOG.md](/Users/hollis/Documents/ChatGPT/Wiregress/CHANGELOG.md) 各版本小节（无 UDP ASSOCIATE、远程管理/FTP/HTTP/Telnet 均为明文、热更新不能单次保存对调端口等）。
+- **已知限制**：详见 [CHANGELOG.md](../CHANGELOG.md) 各版本小节（无 UDP ASSOCIATE、远程管理/FTP/HTTP/Telnet 均为明文、热更新不能单次保存对调端口等）。
 
 ## 下一步待办
-- 在真实 Windows 机器与中转服务器上做一轮端到端实测，见 [tasks/01-windows-e2e-verification.md](/Users/hollis/Documents/ChatGPT/Wiregress/tasks/01-windows-e2e-verification.md)。
+- 在真实 Windows 机器与中转服务器上做一轮端到端实测，见 [tasks/01-windows-e2e-verification.md](../tasks/01-windows-e2e-verification.md)。
 - 按需评估后续增强：GitHub Actions 自动构建发布、Endpoint 域名重解析、连接空闲超时等。
