@@ -1,11 +1,12 @@
 # Wiregress 当前状态
 
-最后更新：2026-12-18（以项目已有提交与发布状态整理）
+最后更新：2026-12-21
 
 ## 当前版本与仓库状态
-- 当前版本：`0.5.0`（[VERSION](../VERSION)），`main` 与远端 `origin/main` 对齐于 `69775ee`（tag `v0.5.0`）。
+- 当前版本：`0.5.1`（[VERSION](../VERSION)），已包含 Linux x86_64 静态构建与容器化部署支持。
 - 已发布 GitHub Releases：
-  - `v0.5.0`（Latest）：HTTP 文件服务 + Telnet Shell（ConPTY + PSK 认证）。
+  - `v0.5.1`（Latest）：Linux x86_64 静态构建、Docker 镜像与 `docker-compose.yml`（公开镜像托管于华为云 SWR）。
+  - `v0.5.0`：HTTP 文件服务 + Telnet Shell（ConPTY + PSK 认证）。
   - `v0.4.0`：本机网卡信息卡片 + 匿名 FTP 服务器。
   - `v0.3.0`：Sidecar 自动上线 + PSK 远程管理 + 保存按需热更新。
   - `v0.2.0`：Console over Telnet。
@@ -13,7 +14,8 @@
 - 变更规格记录：`docs/CHANGE-*.md` 共 9 份，均已实现并合入 `main`。
 
 ## 已验证项
-- macOS 交叉编译 `windows/amd64`（`CGO_ENABLED=0`）与 `go vet`（本机 + Windows 目标）全部通过。
+- macOS 交叉编译 `windows/amd64`、`linux/amd64`（`CGO_ENABLED=0`）与 `go vet`（本机 + Windows + Linux 目标）全部通过。
+- `linux/amd64` Docker 镜像构建并通过容器内 `-version` 冒烟与 `docker compose config -q` 校验；华为云 SWR 仓库 `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress` 已验证支持匿名公开拉取（HTTP 200）。
 - 全量单元测试、netstack 双端集成测试、`httpfiles`/`shell`/`auth`/`ftpd`/`console`/`service`/`ui` 的 `-race` 测试均已通过。
 - 配置页前端脚本已通过 `node --check`。
 - 图标在 Figma 中已改为 224 圆角裁剪导出，透明背景无白边。

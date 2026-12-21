@@ -32,7 +32,7 @@ VPN client 和 Wiregress 都是**主动连出**到中转服务器，所以现场
 
 ## 下载
 
-在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`，解压后运行 `wiregress.exe`，不需要安装，也不需要管理员权限。当前版本是 0.5.0，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
+在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`（Windows）或 `wiregress-<版本>-linux-amd64.tar.gz`（Linux x86_64 命令行版 + `docker-compose.yml`）。Windows 解压后直接运行 `wiregress.exe`，不需要安装，也不需要管理员权限；Linux 容器部署可直接拉取华为云公开镜像 `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.1`（或 `:latest`）并配合 [docker-compose.yml](docker-compose.yml) 启动。当前版本是 0.5.1，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
 
 ## 典型场景：二线工程师远程接入现场管理网
 
@@ -92,10 +92,24 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 # 无 GUI 版本（macOS / Linux 测试用）
 CGO_ENABLED=0 go build -o dist/wiregress-cli ./cmd/wiregress-cli
 
+# Linux x86_64 静态可执行文件与 Docker 镜像
+make linux
+make docker
+
 # 检查与测试
 go vet ./...
 go test ./...
 ```
+
+### Docker 部署（Linux x86_64）
+
+已发布公开 `linux/amd64` 镜像：`swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.1`（同时提供 `:latest` 标签）。将 `wiregress.conf` 放在 [docker-compose.yml](docker-compose.yml) 同目录后启动：
+
+```sh
+docker compose up -d
+```
+
+编排文件默认使用 `network_mode: host`，使代理出站直接沿宿主机路由访问目标内网，且 FTP/HTTP 文件服务监听宿主机网卡地址时无需额外映射端口。Linux 下 `config.json` 以 `plain:`（base64，非加密）保存敏感字段，Telnet Shell 不可用（仅支持 Windows ConPTY）。
 
 ## 使用步骤
 

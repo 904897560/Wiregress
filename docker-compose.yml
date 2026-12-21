@@ -1,0 +1,32 @@
+services:
+  wiregress:
+    image: swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.1
+    container_name: wiregress
+    platform: linux/amd64
+    restart: unless-stopped
+    # 推荐 host 网络：
+    # 1. 代理出站直接使用宿主机网卡路由访问目标内网/管理网；
+    # 2. 网卡信息卡片可查看宿主机真实网卡；
+    # 3. 开启 FTP/HTTP 文件服务监听宿主机网卡 IP 时无需额外端口映射。
+    # 注意：SOCKS5/HTTP 代理、Console、远程管理默认只监听在 WireGuard 隧道 IP 上，不会占用宿主机网卡端口。
+    network_mode: host
+    environment:
+      - TZ=Asia/Shanghai
+      - XDG_CONFIG_HOME=/data/config
+    volumes:
+      # 挂载标准 wg-quick 配置文件（只读），启动时自动导入并更新 config.json
+      - ./wiregress.conf:/etc/wiregress/wiregress.conf:ro
+      # 持久化 config.json（包含 ACL、Console、FTP/HTTP、远程管理等配置）
+      - ./data/config:/data/config
+      # FTP / HTTP 文件服务根目录（在配置页中将 root 设为 /data/files）
+      - ./data/files:/data/files
+    # 如需使用 Console over Telnet 映射宿主机 USB 串口，取消下方注释：
+    # devices:
+    #   - /dev/ttyUSB0:/dev/ttyUSB0
+    # 默认：读取挂载的 /etc/wiregress/wiregress.conf 导入并上线；
+    # 后续如需在配置页修改 WireGuard 配置而不被 wiregress.conf 覆盖，可去掉 -import 参数。
+    command:
+      - "-config"
+      - "/data/config/config.json"
+      - "-import"
+      - "/etc/wiregress/wiregress.conf"

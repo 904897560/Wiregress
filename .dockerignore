@@ -1,0 +1,9 @@
+.git
+.toolchain
+.DS_Store
+work
+tasks
+docs
+dist/*
+!dist/wiregress-linux-amd64
+*.log

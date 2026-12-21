@@ -2,6 +2,18 @@
 
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.1] - 2026-12-21
+
+### 新增
+
+- Linux x86_64 静态构建与容器化部署：新增 `Dockerfile`、`.dockerignore`、`docker-compose.yml`；`Makefile` 新增 `make linux`、`make docker`，并将 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./...` 纳入 `make test`。
+- 发布归档新增 `wiregress-0.5.1-linux-amd64.tar.gz`（包含静态二进制 `wiregress-linux-amd64`、`docker-compose.yml`、双语 README 与许可证文件）。
+- 发布公开 `linux/amd64` Docker 镜像 `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.1` 与 `:latest`，`docker-compose.yml` 默认直接拉取该镜像并使用 `network_mode: host`。
+
+### 说明
+
+- Linux 容器下 `config.json` 以 `plain:`（base64，非加密）保存敏感字段，Telnet Shell 不可用（仅支持 Windows ConPTY），网卡信息卡片仅展示基础字段。
+
 ## [0.5.0] - 2026-12-16
 
 ### 新增
