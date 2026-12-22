@@ -144,7 +144,7 @@ func TestRemoteAdminOverTunnel(t *testing.T) {
 
 	// 修改 ACL 并保存：热更新，不重建隧道，响应能正常返回且 reconnected=false。
 	tunBefore := svc.Tunnel()
-	st.Settings.ACLAllow = "127.0.0.1\n192.0.2.0/24"
+	st.Settings.ACLDeny = "127.0.0.1\n192.0.2.0/24"
 	b, _ := json.Marshal(st.Settings)
 	scode, sbody, serr := call("POST", "/api/save", string(b))
 	if serr != nil || scode != 200 || !strings.Contains(sbody, `"reconnected":false`) {
@@ -158,7 +158,7 @@ func TestRemoteAdminOverTunnel(t *testing.T) {
 		code, body, err := call("GET", "/api/state", "")
 		if err == nil && code == 200 {
 			var got struct{ Settings settingsDTO }
-			if json.Unmarshal([]byte(body), &got) == nil && got.Settings.ACLAllow == "127.0.0.1\n192.0.2.0/24" {
+			if json.Unmarshal([]byte(body), &got) == nil && got.Settings.ACLDeny == "127.0.0.1\n192.0.2.0/24" {
 				break
 			}
 		}
@@ -167,7 +167,7 @@ func TestRemoteAdminOverTunnel(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	if got := app.Settings().ACLAllow; len(got) != 2 {
+	if got := app.Settings().ACLDeny; len(got) != 2 {
 		t.Fatalf("saved ACL: %v", got)
 	}
 	// PSK 没变，会话在重建隧道后仍然有效；退出登录后失效

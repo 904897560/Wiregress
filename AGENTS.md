@@ -26,5 +26,5 @@
 - 如后续需要在本机临时调试 Go 代码，可按需安装系统 Go（`brew install go`）后再运行 `make test` / `make`。
 
 ## 现状
-- 最新进度、已发布版本与未验证项以 `docs/STATUS.md` 为准（当前已发布 `v0.5.2`，Windows 专有部分仍待真机实测）。
+- 最新进度、已发布版本与未验证项以 `docs/STATUS.md` 为准（当前已发布 `v0.5.3`，Windows 专有部分仍待真机实测）。
 - 图标源文件在 Figma：https://www.figma.com/design/FXTBz76Lb8iGfbnSuyPTjL （组件 Icon/Connected、Icon/Disconnected）。导出的文件在 `assets/icon/`。

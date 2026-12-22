@@ -111,7 +111,6 @@ func TestEndToEnd(t *testing.T) {
 	}
 	set.Username, set.Password = "wguser", "wgpass"
 	set.WGConfig = proxyText
-	set.ACLAllow = []string{"127.0.0.1"} // 显式放行 httptest 地址
 	set.Consoles = []config.ConsoleMapping{
 		{Enabled: true, Port: "COM3", TCPPort: 2001, Baud: 115200, DataBits: 7, Parity: "even", StopBits: "2"},
 		{Enabled: false, Port: "COM9", TCPPort: 2009, Baud: 9600, DataBits: 8, Parity: "none", StopBits: "1"},
@@ -272,19 +271,19 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
-	// ---- ACL：不放行 loopback，同样的请求必须被拒绝（恢复认证） ----
+	// ---- ACL：加入拒绝列表后，同样的请求必须被拒绝（恢复认证） ----
 	svc.Stop()
 	if svc.Running() {
 		t.Fatal("should be stopped")
 	}
 	set.Username, set.Password = authUser, authPass
-	set.ACLAllow = nil
+	set.ACLDeny = []string{"127.0.0.0/8", "::1"}
 	if err := svc.Start(context.Background(), set); err != nil {
 		t.Fatal(err)
 	}
 	waitHandshake(t, svc)
 
-	t.Run("acl denies loopback via socks5", func(t *testing.T) {
+	t.Run("acl denies configured loopback via socks5", func(t *testing.T) {
 		_, err := get(socksClient(set.Username, set.Password), plain.URL)
 		if err == nil || !strings.Contains(err.Error(), "not allowed by ruleset") {
 			t.Fatalf("expected ruleset denial, got %v", err)
@@ -294,7 +293,7 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("domain resolving to loopback must be denied, got %v", err)
 		}
 	})
-	t.Run("acl denies loopback via http", func(t *testing.T) {
+	t.Run("acl denies configured loopback via http", func(t *testing.T) {
 		if _, err := get(httpClient(set.Username, set.Password), plain.URL); err == nil || !strings.Contains(err.Error(), "403") {
 			t.Fatalf("expected 403, got %v", err)
 		}
@@ -314,9 +313,8 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("CONNECT status=%d, want 403", resp.StatusCode)
 		}
 	})
-	t.Run("explicit deny wins over allow", func(t *testing.T) {
+	t.Run("acl denies exact ip", func(t *testing.T) {
 		svc.Stop()
-		set.ACLAllow = []string{"127.0.0.0/8"}
 		set.ACLDeny = []string{"127.0.0.1"}
 		if err := svc.Start(context.Background(), set); err != nil {
 			t.Fatal(err)
@@ -332,7 +330,7 @@ func TestEndToEnd(t *testing.T) {
 	adminClient := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: rnet.DialContext}}
 	t.Run("remote admin reachable through tunnel", func(t *testing.T) {
 		svc.Stop()
-		set.ACLAllow, set.ACLDeny = nil, []string{"10.0.0.0/8"} // 出站 ACL 不影响远程管理
+		set.ACLDeny = []string{"10.0.0.0/8"} // 出站 ACL 不影响远程管理
 		if err := svc.Start(context.Background(), set); err != nil {
 			t.Fatal(err)
 		}

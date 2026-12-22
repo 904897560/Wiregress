@@ -70,7 +70,7 @@ func TestWebSaveReportsReconnected(t *testing.T) {
 	// 运行中只改代理端口和 ACL：不重连
 	d = state()
 	d.SocksPort = 1091
-	d.ACLAllow = "192.0.2.0/24"
+	d.ACLDeny = "192.0.2.0/24"
 	if code, r := save(d); code != 200 || !r.OK || *r.Reconnected {
 		t.Fatalf("热更新: %d %+v", code, r)
 	}

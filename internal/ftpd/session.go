@@ -159,7 +159,7 @@ func (s *session) run(serverDone <-chan struct{}) {
 	root, err := os.OpenRoot(s.opt.root)
 	if err != nil {
 		s.reply(421, "Service not available")
-		s.logf("无法打开根目录 %q: %v", s.opt.root, err)
+		s.logf("failed to open root directory %q: %v", s.opt.root, err)
 		return
 	}
 	s.root = root
@@ -344,7 +344,7 @@ func (s *session) dispatch(line string) bool {
 			s.reply(503, "Login with USER first")
 		default:
 			s.loggedIn = true
-			s.logf("匿名登录")
+			s.logf("anonymous login")
 			s.reply(230, "Anonymous login ok")
 		}
 	case "QUIT":
@@ -490,7 +490,7 @@ func (s *session) listenPassive(ip netip.Addr) (net.Listener, error) {
 				return l, nil
 			}
 		}
-		return nil, errors.New("没有可用的被动端口")
+		return nil, errors.New("no available passive port")
 	}
 	n := hi - lo + 1
 	start := rand.IntN(n)
@@ -502,7 +502,7 @@ func (s *session) listenPassive(ip netip.Addr) (net.Listener, error) {
 		}
 		last = err
 	}
-	return nil, fmt.Errorf("被动端口范围内没有可用端口: %w", last)
+	return nil, fmt.Errorf("no available port in passive range: %w", last)
 }
 
 func (s *session) cmdPasv(ext bool, arg string) {
@@ -524,7 +524,7 @@ func (s *session) cmdPasv(ext bool, arg string) {
 	s.closeData()
 	l, err := s.listenPassive(ip)
 	if err != nil {
-		s.logf("被动监听失败: %v", err)
+		s.logf("passive listen failed: %v", err)
 		s.reply(425, "Can't open passive connection")
 		return
 	}
@@ -636,7 +636,7 @@ func (s *session) openData(ctx context.Context) (net.Conn, error) {
 				return nil, err
 			}
 			if addrPortOf(c.RemoteAddr()).Addr().Unmap() != s.remoteIP {
-				s.logf("拒绝来自 %s 的数据连接（与控制连接地址不同）", c.RemoteAddr())
+				s.logf("rejected data connection from %s (address differs from control connection)", c.RemoteAddr())
 				_ = c.Close()
 				continue
 			}
@@ -943,9 +943,9 @@ func (s *session) cmdRetr(arg string, rest int64) {
 		return io.Copy(dc, f)
 	})
 	if ok {
-		s.logf("下载 %s（%d 字节）", vp, n)
+		s.logf("download %s (%d bytes)", vp, n)
 	} else {
-		s.logf("下载 %s 未完成（已发送 %d 字节）", vp, n)
+		s.logf("download %s incomplete (%d bytes sent)", vp, n)
 	}
 }
 
@@ -989,14 +989,14 @@ func (s *session) cmdStor(cmd, arg string, rest int64) {
 	n, ok := s.transfer("Ok to send data", func(dc net.Conn) (int64, error) {
 		return io.Copy(f, dc)
 	})
-	verb := "上传"
+	verb := "upload"
 	if cmd == "APPE" {
-		verb = "追加"
+		verb = "append"
 	}
 	if ok {
-		s.logf("%s %s（%d 字节）", verb, vp, n)
+		s.logf("%s %s (%d bytes)", verb, vp, n)
 	} else {
-		s.logf("%s %s 未完成（已接收 %d 字节）", verb, vp, n)
+		s.logf("%s %s incomplete (%d bytes received)", verb, vp, n)
 	}
 }
 
@@ -1060,7 +1060,7 @@ func (s *session) cmdDele(arg string) {
 		s.reply(550, fsMsg(err))
 		return
 	}
-	s.logf("删除 %s", vp)
+	s.logf("delete %s", vp)
 	s.reply(250, "File deleted")
 }
 
@@ -1073,7 +1073,7 @@ func (s *session) cmdMkd(arg string) {
 		s.reply(550, fsMsg(err))
 		return
 	}
-	s.logf("创建目录 %s", vp)
+	s.logf("mkdir %s", vp)
 	s.reply(257, ftpQuote(vp)+" created")
 }
 
@@ -1095,7 +1095,7 @@ func (s *session) cmdRmd(arg string) {
 		s.reply(550, "Cannot remove directory (not empty?)")
 		return
 	}
-	s.logf("删除目录 %s", vp)
+	s.logf("rmdir %s", vp)
 	s.reply(250, "Directory removed")
 }
 
@@ -1125,6 +1125,6 @@ func (s *session) cmdRnto(arg, from string) {
 		s.reply(550, fsMsg(err))
 		return
 	}
-	s.logf("改名 %s -> %s", from, to)
+	s.logf("rename %s -> %s", from, to)
 	s.reply(250, "Rename successful")
 }

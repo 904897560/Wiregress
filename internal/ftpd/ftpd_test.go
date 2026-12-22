@@ -270,7 +270,7 @@ func TestLogin(t *testing.T) {
 		c2.expect(221, "QUIT")
 	}
 	c.expect(502, "FOOBAR")
-	if !strings.Contains(e.log.text(), "登录") {
+	if !strings.Contains(e.log.text(), "anonymous login") {
 		t.Errorf("日志没有登录记录: %s", e.log.text())
 	}
 }
@@ -458,7 +458,7 @@ func TestTransfers(t *testing.T) {
 			c.expect(501, "STOR")
 
 			log := e.log.text()
-			for _, want := range []string{"下载 /down.bin（10 字节）", "上传 /up.txt（13 字节）", "追加 /up.txt（5 字节）", "127.0.0.1:"} {
+			for _, want := range []string{"download /down.bin (10 bytes)", "upload /up.txt (13 bytes)", "append /up.txt (5 bytes)", "127.0.0.1:"} {
 				if !strings.Contains(log, want) {
 					t.Errorf("日志缺少 %q:\n%s", want, log)
 				}
@@ -524,7 +524,7 @@ func TestModify(t *testing.T) {
 	}
 
 	log := e.log.text()
-	for _, want := range []string{"创建目录 /newdir", "删除目录 /newdir", "删除 /f.txt", "改名 /old.txt -> /new.txt"} {
+	for _, want := range []string{"mkdir /newdir", "rmdir /newdir", "delete /f.txt", "rename /old.txt -> /new.txt"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("日志缺少 %q:\n%s", want, log)
 		}
@@ -1036,7 +1036,7 @@ func TestAbort(t *testing.T) {
 	c.expect(226, "")
 	d.Close()
 	c.expect(200, "NOOP")
-	if !strings.Contains(e.log.text(), "下载 /big.bin 未完成") {
+	if !strings.Contains(e.log.text(), "download /big.bin incomplete") {
 		t.Errorf("日志: %s", e.log.text())
 	}
 }

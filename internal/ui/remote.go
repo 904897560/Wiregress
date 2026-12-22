@@ -84,7 +84,7 @@ func (w *Web) currentPSKs() [][]byte {
 	if len(psks) == 0 {
 		if !a.warned {
 			a.warned = true
-			w.logf("远程管理: 当前 WireGuard 配置没有 PresharedKey，无法远程登录")
+			w.logf("remote admin: no PresharedKey configured, remote login disabled")
 		}
 	} else {
 		a.warned = false
@@ -138,14 +138,14 @@ func (w *Web) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	limiter := w.app.Limiter
 
 	if limiter.Locked(ip, now) {
-		w.logf("远程管理: %s 登录被拒绝（已锁定）", ip)
+		w.logf("remote admin: %s login rejected (locked out)", ip)
 		writeJSON(rw, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "失败次数过多，已锁定，请稍后再试"})
 		return
 	}
 
 	psks := w.currentPSKs()
 	if len(psks) == 0 {
-		w.logf("远程管理: %s 登录被拒绝（配置没有 PresharedKey）", ip)
+		w.logf("remote admin: %s login rejected (no PresharedKey configured)", ip)
 		writeJSON(rw, http.StatusForbidden, map[string]any{"ok": false, "error": "当前 WireGuard 配置没有 PresharedKey，无法远程登录"})
 		return
 	}
@@ -158,9 +158,9 @@ func (w *Web) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	}
 	if !auth.VerifyPSK(d.PSK, psks) {
 		lockedNow := limiter.Fail(ip, now)
-		w.logf("远程管理: %s 登录失败", ip)
+		w.logf("remote admin: %s login failed", ip)
 		if lockedNow {
-			w.logf("远程管理: %s 登录失败次数过多，锁定 %v", ip, auth.Lockout)
+			w.logf("remote admin: %s too many failed logins, locked for %v", ip, auth.Lockout)
 		}
 		writeJSON(rw, http.StatusUnauthorized, map[string]any{"ok": false, "error": "PresharedKey 不正确"})
 		return
@@ -187,7 +187,7 @@ func (w *Web) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		Name: sessionCookie, Value: token, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
-	w.logf("远程管理: %s 登录成功", ip)
+	w.logf("remote admin: %s login succeeded", ip)
 	writeJSON(rw, 200, map[string]any{"ok": true})
 }
 
@@ -201,7 +201,7 @@ func (w *Web) handleLogout(rw http.ResponseWriter, r *http.Request) {
 		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
-	w.logf("远程管理: %s 退出登录", remoteIP(r))
+	w.logf("remote admin: %s logged out", remoteIP(r))
 	writeJSON(rw, 200, map[string]any{"ok": true})
 }
 
@@ -247,7 +247,7 @@ func (w *Web) routeRemote(rw http.ResponseWriter, r *http.Request) {
 			w.handleLogout(rw, r)
 			return
 		}
-		w.logf("远程管理: %s 请求 %s", remoteIP(r), sub)
+		w.logf("remote admin: %s requested %s", remoteIP(r), sub)
 	}
 	w.dispatch(rw, r, sub)
 }

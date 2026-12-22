@@ -67,7 +67,7 @@ type applyEnv struct {
 	svc      *Service
 	set      *config.Settings
 	rnet     tunnelNet
-	echoAddr string // 本机回显服务，ACL 放行时可经代理访问
+	echoAddr string // 本机回显服务，未被 ACL 拒绝时可经代理访问
 	serial   *namedSerial
 	relay    *tunnel.Tunnel
 	psk      string // 两端 WireGuard 配置共用的 PresharedKey
@@ -77,7 +77,7 @@ func comMap(port string, tcp, baud int) config.ConsoleMapping {
 	return config.ConsoleMapping{Enabled: true, Port: port, TCPPort: tcp, Baud: baud, DataBits: 8, Parity: "none", StopBits: "1"}
 }
 
-// newApplyEnv 启动 relay 和被测 Service。初始设置：认证 wguser/wgpass，ACL 放行 127.0.0.1，
+// newApplyEnv 启动 relay 和被测 Service。初始设置：认证 wguser/wgpass，默认全放行，
 // Console COM3:2001 和 COM4:2002，远程管理 9090。
 func newApplyEnv(t *testing.T) *applyEnv { return newApplyEnvWith(t, nil) }
 
@@ -121,7 +121,6 @@ func newApplyEnvWith(t *testing.T, mod func(*config.Settings, *Service)) *applyE
 	set := config.Defaults()
 	set.WGConfig = proxyText
 	set.Username, set.Password = "wguser", "wgpass"
-	set.ACLAllow = []string{"127.0.0.1"}
 	set.Consoles = []config.ConsoleMapping{comMap("COM3", 2001, 9600), comMap("COM4", 2002, 9600)}
 
 	serial := &namedSerial{}
@@ -325,7 +324,7 @@ func TestApplyACLOnly(t *testing.T) {
 	}
 
 	s := e.next()
-	s.ACLAllow = nil // 不再放行 127.0.0.1
+	s.ACLDeny = []string{"127.0.0.1"} // 加入拒绝列表
 	e.mustApply(s)
 
 	if e.svc.Tunnel() != tun {
@@ -350,13 +349,13 @@ func TestApplyACLOnly(t *testing.T) {
 		t.Fatalf("HTTP CONNECT 状态 %d，应为 403", code)
 	}
 
-	// 放行后新连接可用
+	// 清空拒绝列表后新连接可用
 	s = e.next()
-	s.ACLAllow = []string{"127.0.0.1"}
+	s.ACLDeny = nil
 	e.mustApply(s)
 	c, err := e.socksEcho(e.set.SocksPort, "wguser", "wgpass")
 	if err != nil {
-		t.Fatalf("恢复放行后应可连接: %v", err)
+		t.Fatalf("清空拒绝列表后应可连接: %v", err)
 	}
 	c.Close()
 }
@@ -667,7 +666,7 @@ func TestApplyRollback(t *testing.T) {
 		{"HTTP 端口被占用", func(s *config.Settings) { s.SocksPort = 1081 }, func(s *config.Settings, p int) { s.HTTPPort = p }, 8090, "HTTP"},
 		{"新增 Console 端口被占用", func(s *config.Settings) { s.SocksPort = 1081; s.RemoteAdminPort = 9091 },
 			func(s *config.Settings, p int) { s.Consoles = append(s.Consoles, comMap("COM9", p, 9600)) }, 2009, "Console COM9"},
-		{"远程管理端口被占用", func(s *config.Settings) { s.HTTPPort = 8081 }, func(s *config.Settings, p int) { s.RemoteAdminPort = p }, 9099, "远程管理"},
+		{"远程管理端口被占用", func(s *config.Settings) { s.HTTPPort = 8081 }, func(s *config.Settings, p int) { s.RemoteAdminPort = p }, 9099, "remote admin"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -687,7 +686,7 @@ func TestApplyRollback(t *testing.T) {
 
 			s := e.next()
 			s.Password = "other"
-			s.ACLAllow = nil
+			s.ACLDeny = []string{"127.0.0.1"}
 			s.Consoles = []config.ConsoleMapping{comMap("COM3", 2001, 115200), comMap("COM4", 2002, 9600)} // COM3 将被重建
 			tc.change(s)
 			tc.fail(s, tc.port)
@@ -798,10 +797,10 @@ func TestApplyConcurrent(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		s := e.next()
 		if i%2 == 0 {
-			s.ACLAllow = nil
+			s.ACLDeny = []string{"127.0.0.1"}
 			s.Password = fmt.Sprintf("pw%d", i)
 		} else {
-			s.ACLAllow = []string{"127.0.0.1"}
+			s.ACLDeny = nil
 		}
 		s.SocksPort = 1080 + i%3
 		s.Consoles[1].Baud = 9600 + i

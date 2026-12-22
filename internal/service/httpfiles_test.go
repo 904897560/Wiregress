@@ -106,7 +106,7 @@ func TestHTTPFilesTunnelAndLocal(t *testing.T) {
 	}
 	// 不受出站 ACL 约束（ACL 只放行 127.0.0.1），不要求认证（Apply 测试里用的代理账号与此无关）。
 	st := e.svc.Status().HTTPFiles
-	want := []string{tunnelHTTPFilesAddr(httpFilesTestPort) + " (HTTP 文件)", localHTTPFilesAddr(httpFilesTestPort) + " (HTTP 文件)"}
+	want := []string{tunnelHTTPFilesAddr(httpFilesTestPort) + " (HTTP Files)", localHTTPFilesAddr(httpFilesTestPort) + " (HTTP Files)"}
 	if fmt.Sprint(st.Listen) != fmt.Sprint(want) || st.LastError != "" {
 		t.Fatalf("Status.HTTPFiles = %+v，期望监听 %v", st, want)
 	}

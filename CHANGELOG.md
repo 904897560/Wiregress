@@ -2,6 +2,13 @@
 
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.3] - 2026-12-22
+
+### 变更
+
+- 二进制控制台输出与共用运行日志统一改为英文（涵盖 `wiregress-cli` 参数说明与终端打印、各服务运行日志、脱敏占位符 `[redacted]` / `[redacted key]` 与 Web“最近日志”），解决 Linux 终端环境中文支持不佳的问题；Web 管理界面与 Windows 托盘文案保持不变。
+- 出站访问控制（ACL）改为默认放行所有合法目标地址（包括宿主机网卡地址与 loopback），移除“允许列表”（`acl_allow`）及默认拒绝规则，仅保留“拒绝列表”（`acl_deny`）。仍保留域名先解析再逐个检查 IP 的防绕过机制；旧 `config.json` 中的 `acl_allow` 加载时自动忽略，再次保存后不再写出。
+
 ## [0.5.2] - 2026-12-22
 
 ### 新增

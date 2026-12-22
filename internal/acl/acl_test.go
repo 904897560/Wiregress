@@ -8,62 +8,46 @@ import (
 	"testing"
 )
 
-func mk(t *testing.T, allow, deny []string) *ACL {
+func mk(t *testing.T, deny []string) *ACL {
 	t.Helper()
-	al, err := ParseList(allow)
-	if err != nil {
-		t.Fatal(err)
-	}
 	dl, err := ParseList(deny)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(al, dl)
-	a.LocalAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("192.168.1.10")} }
-	return a
+	return New(dl)
 }
 
 func TestDefaults(t *testing.T) {
-	a := mk(t, nil, nil)
-	denied := []string{
+	a := mk(t, nil)
+	allowed := []string{
 		"127.0.0.1", "127.8.9.10", "::1", "0.0.0.0", "::",
 		"169.254.1.1", "fe80::1", "224.0.0.1", "ff02::1",
-		"192.168.1.10",     // 本机网卡地址
-		"::ffff:127.0.0.1", // IPv4-mapped 绕过
+		"192.168.1.10",
+		"::ffff:127.0.0.1",
 		"::ffff:192.168.1.10",
+		"8.8.8.8", "10.1.2.3", "192.168.1.11", "2001:db8::1",
 	}
-	for _, s := range denied {
-		err := a.Check(netip.MustParseAddr(s))
-		if !errors.Is(err, ErrDenied) {
-			t.Errorf("%s should be denied, err=%v", s, err)
-		}
-	}
-	for _, s := range []string{"8.8.8.8", "10.1.2.3", "192.168.1.11", "2001:db8::1"} {
+	for _, s := range allowed {
 		if err := a.Check(netip.MustParseAddr(s)); err != nil {
-			t.Errorf("%s should be allowed: %v", s, err)
+			t.Errorf("%s should be allowed by default: %v", s, err)
 		}
+	}
+	if err := a.Check(netip.Addr{}); !errors.Is(err, ErrDenied) {
+		t.Errorf("invalid addr should be denied, err=%v", err)
 	}
 }
 
-func TestAllowAndDeny(t *testing.T) {
-	a := mk(t, []string{"127.0.0.1", "# note", ""}, []string{"10.0.0.0/8", "127.0.0.1/32"})
-	// Deny 优先于 Allow
-	if err := a.Check(netip.MustParseAddr("127.0.0.1")); !errors.Is(err, ErrDenied) {
-		t.Fatalf("deny must win: %v", err)
-	}
-	if err := a.Check(netip.MustParseAddr("10.2.3.4")); !errors.Is(err, ErrDenied) {
-		t.Fatalf("10/8 should be denied: %v", err)
-	}
-
-	b := mk(t, []string{"127.0.0.0/8", "192.168.1.10"}, nil)
-	for _, s := range []string{"127.0.0.1", "::ffff:127.0.0.1", "192.168.1.10"} {
-		if err := b.Check(netip.MustParseAddr(s)); err != nil {
-			t.Errorf("%s should be explicitly allowed: %v", s, err)
+func TestDenyList(t *testing.T) {
+	a := mk(t, []string{"10.0.0.0/8", "127.0.0.1/32", "# note", ""})
+	for _, s := range []string{"127.0.0.1", "::ffff:127.0.0.1", "10.2.3.4", "::ffff:10.2.3.4"} {
+		if err := a.Check(netip.MustParseAddr(s)); !errors.Is(err, ErrDenied) {
+			t.Errorf("%s should be denied, err=%v", s, err)
 		}
 	}
-	// 放行 127/8 不影响 ::1
-	if err := b.Check(netip.MustParseAddr("::1")); err == nil {
-		t.Error("::1 should still be denied")
+	for _, s := range []string{"127.0.0.2", "::1", "192.168.1.10", "8.8.8.8"} {
+		if err := a.Check(netip.MustParseAddr(s)); err != nil {
+			t.Errorf("%s should be allowed: %v", s, err)
+		}
 	}
 }
 
@@ -102,27 +86,26 @@ func listener(t *testing.T) (net.Listener, string) {
 func TestDialer(t *testing.T) {
 	_, port := listener(t)
 
-	// 默认拒绝：IP 字面量
-	d := &Dialer{ACL: mk(t, nil, nil)}
-	if _, err := d.DialContext(context.Background(), "tcp", "127.0.0.1:"+port); !errors.Is(err, ErrDenied) {
-		t.Fatalf("literal loopback: %v", err)
-	}
-	// 默认拒绝：域名解析后检查（localhost -> 127.0.0.1 / ::1）
-	if _, err := d.DialContext(context.Background(), "tcp", "localhost:"+port); !errors.Is(err, ErrDenied) {
-		t.Fatalf("localhost must be denied after resolve: %v", err)
-	}
-	// 显式放行
-	d = &Dialer{ACL: mk(t, []string{"127.0.0.0/8"}, nil)}
+	// 默认放行：IP 字面量与域名
+	d := &Dialer{ACL: mk(t, nil)}
 	c, err := d.DialContext(context.Background(), "tcp", "127.0.0.1:"+port)
 	if err != nil {
-		t.Fatalf("allowed dial: %v", err)
+		t.Fatalf("default loopback dial: %v", err)
 	}
 	c.Close()
 	c, err = d.DialContext(context.Background(), "tcp", "localhost:"+port)
 	if err != nil {
-		t.Fatalf("allowed localhost dial: %v", err)
+		t.Fatalf("default localhost dial: %v", err)
 	}
 	c.Close()
+	// 拒绝列表拦截 IP 字面量与域名解析结果
+	d = &Dialer{ACL: mk(t, []string{"127.0.0.0/8", "::1"})}
+	if _, err := d.DialContext(context.Background(), "tcp", "127.0.0.1:"+port); !errors.Is(err, ErrDenied) {
+		t.Fatalf("literal loopback: %v", err)
+	}
+	if _, err := d.DialContext(context.Background(), "tcp", "localhost:"+port); !errors.Is(err, ErrDenied) {
+		t.Fatalf("localhost must be denied after resolve: %v", err)
+	}
 	// 地址格式错误
 	if _, err := d.DialContext(context.Background(), "tcp", "noport"); err == nil {
 		t.Fatal("expected error")

@@ -32,7 +32,7 @@ Both the VPN client and Wiregress connect **out** to the relay server, so the si
 
 ## Download
 
-Download `wiregress-<version>-windows-amd64.zip` (Windows) or `wiregress-<version>-linux-amd64.tar.gz` (Linux x86_64 CLI + `docker-compose.yml`) from [Releases](https://github.com/904897560/Wiregress/releases). For Windows, unzip and run `wiregress.exe` — no installation or administrator rights needed. For Linux Docker deployments, pull `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.2` (or `:latest`) and use [docker-compose.yml](docker-compose.yml). The current version is 0.5.2. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
+Download `wiregress-<version>-windows-amd64.zip` (Windows) or `wiregress-<version>-linux-amd64.tar.gz` (Linux x86_64 CLI + `docker-compose.yml`) from [Releases](https://github.com/904897560/Wiregress/releases). For Windows, unzip and run `wiregress.exe` — no installation or administrator rights needed. For Linux Docker deployments, pull `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.3` (or `:latest`) and use [docker-compose.yml](docker-compose.yml). The current version is 0.5.3. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
 
 ## Typical scenario: a second-line engineer accessing an on-site management network remotely
 
@@ -103,7 +103,7 @@ go test ./...
 
 ### Docker (Linux x86_64)
 
-A public `linux/amd64` container image is published at `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.2` (also tagged `:latest`). Place your `wiregress.conf` next to [docker-compose.yml](docker-compose.yml) and start it with:
+A public `linux/amd64` container image is published at `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.3` (also tagged `:latest`). Place your `wiregress.conf` next to [docker-compose.yml](docker-compose.yml) and start it with:
 
 ```sh
 docker compose up -d
@@ -140,18 +140,17 @@ The compose file uses `network_mode: host` so outbound proxy traffic follows the
 | Proxy (代理) | SOCKS5 port (default 1080), HTTP port (default 8080), username, password (leave both empty for no authentication) |
 | Console mappings (Console 映射) | One row per mapped COM port: enable switch, COM port, TCP port, baud rate, data bits, parity, stop bits. See [Console over Telnet](#console-over-telnet) |
 | Remote administration (远程管理) | Switch, port, remote address (from the status), and whether the WireGuard config has a PresharedKey. See [Remote administration](#remote-administration) |
-| ACL (出站访问控制（ACL）) | Two CIDR lists: Allow (允许) and Deny (拒绝) |
+| ACL (出站访问控制（ACL）) | Deny CIDR/IP list (拒绝列表) |
 | Recent logs (最近日志) | The last 200 lines |
 
 When you save while running, only a change to the WireGuard config reconnects. Everything else takes effect without reconnecting: changing the proxy ports, the ACL or the proxy authentication affects only new connections, and established connections stay up (after a port change the old port stops accepting new connections). Changing one Console mapping disconnects only that mapping's sessions. Changing the remote admin port or switch rebuilds only the remote admin listener. If a new port cannot be opened, the old settings stay in effect and the error is shown. Known limitation: one save cannot move a port onto an old port that the same save is releasing (for example swapping the SOCKS and HTTP ports); save in two steps.
 
 ### Outbound access control (ACL)
 
-Evaluation order: **deny list > allow list > default rules**.
+Evaluation order: **deny list > allow all by default**.
 
-- The default rules deny: loopback (`127.0.0.0/8`, `::1`), the unspecified address, link-local (`169.254.0.0/16`, `fe80::/10`), multicast, and addresses on the Windows machine's own network adapters.
-- The Allow (允许) list is for permitting addresses that are denied by default, such as `127.0.0.1`. It is not an allowlist: public addresses that are not in the list are still allowed as usual.
-- To restrict access to certain subnets only, put all the other subnets in the Deny (拒绝) list (such as `10.0.0.0/8` and `192.168.0.0/16`).
+- All valid outbound destinations (including the host's own NIC addresses and loopback) are allowed by default.
+- Put any CIDR or IP you want to block (one per line, `#` comments allowed) in the Deny list (拒绝列表), such as `127.0.0.0/8`, `::1`, or sensitive subnets.
 - Domain names are resolved by the local Windows machine. **Every resolved result** must pass the ACL, and the program then dials the IP that passed the check directly, so a second resolution cannot bypass it. IPv4-mapped addresses such as `::ffff:127.0.0.1` are converted back to IPv4 before the check.
 
 ## Console over Telnet
@@ -442,7 +441,7 @@ internal/ui         Config page (HTTP) and tray (Windows only)
 - On the relay server, use the firewall to limit which clients can reach `Wiregress` on `1080/8080` (see the `iptables` examples above).
 - With authentication on, it uses plaintext Basic / RFC1929 username and password. They travel inside the WireGuard tunnel, so the link itself is encrypted. Do not map these two ports to the public internet.
 - The program does not generate passwords automatically. When you turn on authentication, set a sufficiently long random password yourself. The program does not rate-limit failed proxy logins (remote administration does, see above).
-- Loopback, local addresses and link-local are denied by default to stop clients from using the proxy to reach local services on this Windows machine (including the config page). Think carefully before allowing `127.0.0.0/8`.
+- **All outbound addresses are allowed by default, including loopback (`127.0.0.1` / `::1`) and the host's own NIC addresses.** If you do not want proxy clients to reach local services on the host machine, add `127.0.0.0/8`, `::1`, and any local subnets to the ACL Deny list (拒绝列表). The local config page is still protected by a random port, a 192-bit URL token, and `Host`/`Origin` checks.
 - Protections of the config page: it listens only on `127.0.0.1`, the URL contains a 192-bit random token, `Host` is checked (against DNS rebinding), and write operations require `application/json` and check `Origin` (against CSRF). Other users on the same machine may still see the URL through the process list or browser history, so be careful on multi-user machines.
 - The private key is bound to the current Windows user through DPAPI, but a malicious program running as the same user can decrypt it as well.
 - **A `wiregress.conf` file contains the private key in plain text.** Send it only to people you trust, and delete the copies when the job is done.

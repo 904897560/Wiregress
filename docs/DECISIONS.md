@@ -16,3 +16,4 @@
 | D10 | 热更新顺序 | 仅 `WGConfig` 变化时重连隧道；其余端口/监听变更一律"先开新监听、全部成功再关旧监听"，规避 gVisor `netstack` 端口占用无法回滚的问题（代价是不能单次保存对调端口）。 | [docs/CHANGE-hot-apply.md](CHANGE-hot-apply.md) |
 | D11 | 文件服务安全边界 | FTP 与 HTTP 文件服务默认关闭，共用根目录/监听地址/只读开关；统一通过 `os.OpenRoot` 防路径穿越，且 exe 目录下 `*.conf`（含链接）一律隐藏拒绝访问，避免泄露明文私钥。 | [docs/CHANGE-nic-ftp.md](CHANGE-nic-ftp.md), [docs/CHANGE-httpfiles-shell.md](CHANGE-httpfiles-shell.md) |
 | D12 | 图标源文件 | 图标以 Figma 组件（224 圆角裁剪透明导出）为唯一真源，PNG/SVG/`.ico`/`.syso` 由其派生。 | `db4d738` |
+| D13 | 出站 ACL 默认全放行 | 移除默认拒绝 loopback/本机地址/link-local 等规则以及“允许列表”，改为默认放行所有合法目标地址、仅保留拒绝列表（`acl_deny`），方便通过代理直接访问部署机自身；仍保留域名先解析再逐个检查 IP 的防绕过机制，旧配置中的 `acl_allow` 自动忽略。 | [docs/CHANGE-acl-deny-only.md](CHANGE-acl-deny-only.md) |

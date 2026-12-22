@@ -49,7 +49,7 @@ type Status struct {
 
 // HTTPFilesStatus 是 HTTP 文件服务的运行状态。
 type HTTPFilesStatus struct {
-	Listen    []string // 如 "10.8.0.2:8000 (HTTP 文件)"
+	Listen    []string // 如 "10.8.0.2:8000 (HTTP Files)"
 	LastError string   // 最近一次监听或热更新失败的原因
 }
 
@@ -162,7 +162,6 @@ func New(log proxy.Logger) *Service { return &Service{log: log} }
 
 func cloneSettings(s *config.Settings) *config.Settings {
 	c := *s
-	c.ACLAllow = slices.Clone(s.ACLAllow)
 	c.ACLDeny = slices.Clone(s.ACLDeny)
 	c.Consoles = slices.Clone(s.Consoles)
 	c.FTP.Listen = slices.Clone(s.FTP.Listen)
@@ -205,7 +204,7 @@ func (s *Service) openListeners(port int, what string, count bool, serve func(ne
 		out = append(out, x)
 		go func() {
 			if err := serve(l); err != nil && !x.closed.Load() && !errors.Is(err, http.ErrServerClosed) {
-				proxy.Logf(s.log, "%s 服务退出: %v", what, err)
+				proxy.Logf(s.log, "%s service exited: %v", what, err)
 			}
 		}()
 	}
@@ -221,7 +220,7 @@ func (s *Service) openHTTP(port int) ([]*listener, error) {
 }
 
 func (s *Service) openAdmin(srv *http.Server, port int) ([]*listener, error) {
-	return s.openListeners(port, "远程管理", false, srv.Serve)
+	return s.openListeners(port, "remote admin", false, srv.Serve)
 }
 
 // newHub 按映射创建 Hub（串口在第一个连接到来时才打开）。
@@ -313,7 +312,7 @@ func (s *Service) startLocked(ctx context.Context, set *config.Settings) error {
 		return err
 	}
 	for _, w := range cfg.Warnings {
-		proxy.Logf(s.log, "配置提示: %s", w)
+		proxy.Logf(s.log, "config warning: %s", w)
 	}
 
 	s.setFTPErr(nil)
@@ -375,7 +374,7 @@ func (s *Service) startLocked(ctx context.Context, set *config.Settings) error {
 			return fail(err)
 		}
 		s.ftp = st
-		proxy.Logf(s.log, "FTP 监听: %v", st.listenDesc())
+		proxy.Logf(s.log, "FTP listening: %v", st.listenDesc())
 	}
 
 	// HTTP 文件服务：与 FTP 共用根目录、监听地址和只读；匿名，不受出站 ACL 约束。
@@ -386,7 +385,7 @@ func (s *Service) startLocked(ctx context.Context, set *config.Settings) error {
 			return fail(err)
 		}
 		s.httpf = st
-		proxy.Logf(s.log, "HTTP 文件服务监听: %v", st.listenDesc())
+		proxy.Logf(s.log, "HTTP files listening: %v", st.listenDesc())
 	}
 
 	// Telnet Shell：只监听隧道 IP，不受出站 ACL 约束；认证用 PresharedKey。
@@ -397,15 +396,15 @@ func (s *Service) startLocked(ctx context.Context, set *config.Settings) error {
 			return fail(err)
 		}
 		s.shell = e
-		proxy.Logf(s.log, "Telnet Shell 监听: %v", s.shellDescLocked())
+		proxy.Logf(s.log, "Telnet Shell listening: %v", s.shellDescLocked())
 	}
 
-	proxy.Logf(s.log, "已连接，代理监听: %v", s.listenDescLocked())
+	proxy.Logf(s.log, "connected, proxy listening: %v", s.listenDescLocked())
 	if len(consoleDesc) > 0 {
-		proxy.Logf(s.log, "Console 监听: %v", consoleDesc)
+		proxy.Logf(s.log, "Console listening: %v", consoleDesc)
 	}
 	if desc := s.adminDescLocked(); len(desc) > 0 {
-		proxy.Logf(s.log, "远程管理监听: %v", desc)
+		proxy.Logf(s.log, "remote admin listening: %v", desc)
 	}
 	return nil
 }
@@ -422,7 +421,7 @@ func (s *Service) stopLocked() {
 		return
 	}
 	s.teardownLocked()
-	proxy.Logf(s.log, "已断开")
+	proxy.Logf(s.log, "disconnected")
 }
 
 // teardownLocked 关闭所有监听器、Hub、代理和隧道并清空状态。
@@ -517,11 +516,11 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 	}
 	if old.SocksPort != set.SocksPort {
 		moves = append(moves, slotMove(&s.socksLs, old.SocksPort, set.SocksPort, s.openSocks))
-		changes = append(changes, fmt.Sprintf("SOCKS 端口 %d→%d", old.SocksPort, set.SocksPort))
+		changes = append(changes, fmt.Sprintf("SOCKS port %d->%d", old.SocksPort, set.SocksPort))
 	}
 	if old.HTTPPort != set.HTTPPort {
 		moves = append(moves, slotMove(&s.httpLs, old.HTTPPort, set.HTTPPort, s.openHTTP))
-		changes = append(changes, fmt.Sprintf("HTTP 端口 %d→%d", old.HTTPPort, set.HTTPPort))
+		changes = append(changes, fmt.Sprintf("HTTP port %d->%d", old.HTTPPort, set.HTTPPort))
 	}
 
 	// 远程管理：换端口或开关时使用新的 http.Server，旧的在提交后 Shutdown，
@@ -572,11 +571,11 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 		moves = append(moves, m)
 		switch {
 		case !newAdminOn:
-			changes = append(changes, "远程管理（关闭）")
+			changes = append(changes, "remote admin (disabled)")
 		case !oldAdminOn:
-			changes = append(changes, fmt.Sprintf("远程管理（开启，端口 %d）", set.RemoteAdminPort))
+			changes = append(changes, fmt.Sprintf("remote admin (enabled, port %d)", set.RemoteAdminPort))
 		default:
-			changes = append(changes, fmt.Sprintf("远程管理端口 %d→%d", old.RemoteAdminPort, set.RemoteAdminPort))
+			changes = append(changes, fmt.Sprintf("remote admin port %d->%d", old.RemoteAdminPort, set.RemoteAdminPort))
 		}
 	}
 
@@ -638,7 +637,7 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 				prev.Shutdown(consoleChangedMsg)
 				e.m = m
 			}})
-			changes = append(changes, "Console "+m.Port+"（重建）")
+			changes = append(changes, "Console "+m.Port+" (recreated)")
 			continue
 		}
 		var ne *consoleEntry
@@ -648,17 +647,17 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 			undo:    func() { ne.close("") },
 			commit:  func() { finalEntry[m] = ne },
 		})
-		changes = append(changes, "Console "+m.Port+"（新增）")
+		changes = append(changes, "Console "+m.Port+" (added)")
 	}
 	for _, e := range unmatched {
 		e := e
 		moves = append(moves, move{oldPort: e.m.TCPPort, commit: func() { e.close(consoleChangedMsg) }})
 		if m, ok := nameIn(e.m.Port); !ok {
-			changes = append(changes, "Console "+e.m.Port+"（删除）")
+			changes = append(changes, "Console "+e.m.Port+" (removed)")
 		} else if !m.Enabled {
-			changes = append(changes, "Console "+e.m.Port+"（停用）")
+			changes = append(changes, "Console "+e.m.Port+" (disabled)")
 		} else {
-			changes = append(changes, "Console "+e.m.Port+"（重建）")
+			changes = append(changes, "Console "+e.m.Port+" (recreated)")
 		}
 	}
 
@@ -685,10 +684,10 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 			s.socks.SetCredentials(oldUser, oldPass)
 			s.httpd.SetCredentials(oldUser, oldPass)
 		})
-		changes = append(changes, "代理认证")
+		changes = append(changes, "proxy auth")
 	}
 	oldRules := s.rules
-	aclChanged := !slices.Equal(old.ACLAllow, set.ACLAllow) || !slices.Equal(old.ACLDeny, set.ACLDeny)
+	aclChanged := !slices.Equal(old.ACLDeny, set.ACLDeny)
 	if aclChanged {
 		s.dialer.SetACL(newRules)
 		s.rules = newRules
@@ -712,7 +711,7 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 			for i := len(undo) - 1; i >= 0; i-- {
 				undo[i]()
 			}
-			proxy.Logf(s.log, "热更新失败，已恢复旧设置: %v", err)
+			proxy.Logf(s.log, "hot reload failed, restored previous settings: %v", err)
 			return false, err
 		}
 		opened = append(opened, m)
@@ -731,7 +730,7 @@ func (s *Service) Apply(ctx context.Context, set *config.Settings) (reconnected 
 	s.consoles = list
 	s.applied = cloneSettings(set)
 	if len(changes) > 0 {
-		proxy.Logf(s.log, "已热更新: %s", strings.Join(changes, "、"))
+		proxy.Logf(s.log, "hot-reloaded: %s", strings.Join(changes, ", "))
 	}
 	return false, nil
 }

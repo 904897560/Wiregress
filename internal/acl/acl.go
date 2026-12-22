@@ -1,5 +1,5 @@
-// Package acl 实现出站访问控制：默认拒绝 loopback、本机地址、link-local 等，
-// 并支持显式的允许/拒绝 CIDR 列表。域名解析后再逐个 IP 检查，防止绕过。
+// Package acl 实现出站访问控制：默认放行所有合法目标地址，仅按拒绝 CIDR 列表拦截。
+// 域名解析后再逐个 IP 检查，防止通过域名解析或 IPv4-mapped IPv6 绕过拒绝列表。
 package acl
 
 import (
@@ -9,34 +9,23 @@ import (
 	"net"
 	"net/netip"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
 
 // ErrDenied 表示目标被访问控制拒绝。
-var ErrDenied = errors.New("目标地址被访问控制拒绝")
+var ErrDenied = errors.New("destination denied by ACL")
 
 // ACL 的判定顺序：
 //  1. 命中 Deny 列表 -> 拒绝
-//  2. 命中 Allow 列表 -> 允许（可用来放行默认拒绝的地址段）
-//  3. loopback / 未指定 / link-local / 组播 / 本机网卡地址 -> 拒绝
-//  4. 其余 -> 允许
+//  2. 其余合法地址 -> 允许
 type ACL struct {
-	allow []netip.Prefix
-	deny  []netip.Prefix
-
-	// LocalAddrs 返回本机网卡地址，测试中可替换。
-	LocalAddrs func() []netip.Addr
-
-	mu        sync.Mutex
-	localTime time.Time
-	local     map[netip.Addr]bool
+	deny []netip.Prefix
 }
 
-// New 用已解析的前缀创建 ACL。
-func New(allow, deny []netip.Prefix) *ACL {
-	return &ACL{allow: allow, deny: deny, LocalAddrs: systemLocalAddrs}
+// New 用已解析的拒绝前缀列表创建 ACL。
+func New(deny []netip.Prefix) *ACL {
+	return &ACL{deny: deny}
 }
 
 // ParseList 解析 CIDR 或单个 IP 的文本列表；空行和 # 注释会被跳过。
@@ -62,7 +51,7 @@ func ParseList(lines []string) ([]netip.Prefix, error) {
 			}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("无效的 CIDR/IP %q", l)
+			return nil, fmt.Errorf("invalid CIDR/IP %q", l)
 		}
 		out = append(out, normalize(p))
 	}
@@ -78,44 +67,6 @@ func normalize(p netip.Prefix) netip.Prefix {
 	return p.Masked()
 }
 
-func systemLocalAddrs() []netip.Addr {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil
-	}
-	var out []netip.Addr
-	for _, a := range addrs {
-		var ip net.IP
-		switch v := a.(type) {
-		case *net.IPNet:
-			ip = v.IP
-		case *net.IPAddr:
-			ip = v.IP
-		}
-		if addr, ok := netip.AddrFromSlice(ip); ok {
-			out = append(out, addr.Unmap())
-		}
-	}
-	return out
-}
-
-func (a *ACL) isLocal(ip netip.Addr) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.local == nil || time.Since(a.localTime) > 5*time.Second {
-		a.local = map[netip.Addr]bool{}
-		f := a.LocalAddrs
-		if f == nil {
-			f = systemLocalAddrs
-		}
-		for _, l := range f() {
-			a.local[l.Unmap().WithZone("")] = true
-		}
-		a.localTime = time.Now()
-	}
-	return a.local[ip]
-}
-
 func contains(list []netip.Prefix, ip netip.Addr) bool {
 	for _, p := range list {
 		if p.Contains(ip) {
@@ -129,25 +80,10 @@ func contains(list []netip.Prefix, ip netip.Addr) bool {
 func (a *ACL) Check(ip netip.Addr) error {
 	ip = ip.Unmap().WithZone("")
 	if !ip.IsValid() {
-		return fmt.Errorf("%w: 无效地址", ErrDenied)
+		return fmt.Errorf("%w: invalid address", ErrDenied)
 	}
-	if contains(a.deny, ip) {
-		return fmt.Errorf("%w: %s 在拒绝列表中", ErrDenied, ip)
-	}
-	if contains(a.allow, ip) {
-		return nil
-	}
-	switch {
-	case ip.IsLoopback():
-		return fmt.Errorf("%w: %s 是 loopback 地址", ErrDenied, ip)
-	case ip.IsUnspecified():
-		return fmt.Errorf("%w: %s 是未指定地址", ErrDenied, ip)
-	case ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(), ip.IsInterfaceLocalMulticast():
-		return fmt.Errorf("%w: %s 是 link-local 地址", ErrDenied, ip)
-	case ip.IsMulticast():
-		return fmt.Errorf("%w: %s 是组播地址", ErrDenied, ip)
-	case a.isLocal(ip):
-		return fmt.Errorf("%w: %s 是本机地址", ErrDenied, ip)
+	if a != nil && contains(a.deny, ip) {
+		return fmt.Errorf("%w: %s is in deny list", ErrDenied, ip)
 	}
 	return nil
 }

@@ -46,7 +46,7 @@ func (s *Server) credentials() (user, pass string) {
 // Serve 在 l 上提供服务，直到 Close。
 func (s *Server) Serve(l net.Listener) error {
 	if s.Dialer == nil {
-		return errors.New("httpproxy: 缺少 Dialer")
+		return errors.New("httpproxy: missing Dialer")
 	}
 	s.setup()
 	err := s.srv.Serve(l)
@@ -107,7 +107,7 @@ func (s *Server) authorized(r *http.Request) bool {
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(r) {
-		proxy.Logf(s.Log, "http %s: 认证失败", r.RemoteAddr)
+		proxy.Logf(s.Log, "http %s: authentication failed", r.RemoteAddr)
 		w.Header().Set("Proxy-Authenticate", `Basic realm="Wiregress"`)
 		w.Header().Set("Connection", "close")
 		http.Error(w, "需要代理认证", http.StatusProxyAuthRequired)
@@ -142,7 +142,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	out, err := s.Dialer.DialContext(ctx, "tcp", target)
 	cancel()
 	if err != nil {
-		proxy.Logf(s.Log, "http %s CONNECT %s: 拨号失败: %v", r.RemoteAddr, target, err)
+		proxy.Logf(s.Log, "http %s CONNECT %s: dial failed: %v", r.RemoteAddr, target, err)
 		http.Error(w, "无法连接目标: "+shortErr(err), dialStatus(err))
 		return
 	}
@@ -213,7 +213,7 @@ func (s *Server) handlePlain(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := s.tr.RoundTrip(out)
 	if err != nil {
-		proxy.Logf(s.Log, "http %s %s %s: 转发失败: %v", r.RemoteAddr, r.Method, r.URL.Host, err)
+		proxy.Logf(s.Log, "http %s %s %s: forward failed: %v", r.RemoteAddr, r.Method, r.URL.Host, err)
 		http.Error(w, "转发失败: "+shortErr(err), dialStatus(err))
 		return
 	}

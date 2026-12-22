@@ -74,7 +74,7 @@ func (s *Server) credentials() (user, pass string) {
 // Serve 在 l 上接受连接，直到 l 被关闭。
 func (s *Server) Serve(l net.Listener) error {
 	if s.Dialer == nil {
-		return errors.New("socks5: 缺少 Dialer")
+		return errors.New("socks5: missing Dialer")
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -124,7 +124,7 @@ func (s *Server) handle(c net.Conn) {
 
 	remote := c.RemoteAddr().String()
 	if err := s.negotiate(c); err != nil {
-		proxy.Logf(s.Log, "socks5 %s: 握手失败: %v", remote, err)
+		proxy.Logf(s.Log, "socks5 %s: handshake failed: %v", remote, err)
 		return
 	}
 	host, port, err := readRequest(c)
@@ -133,7 +133,7 @@ func (s *Server) handle(c net.Conn) {
 		if errors.As(err, &re) {
 			_ = writeReply(c, re.code)
 		}
-		proxy.Logf(s.Log, "socks5 %s: 请求无效: %v", remote, err)
+		proxy.Logf(s.Log, "socks5 %s: invalid request: %v", remote, err)
 		return
 	}
 	target := net.JoinHostPort(host, strconv.Itoa(port))
@@ -144,7 +144,7 @@ func (s *Server) handle(c net.Conn) {
 	if err != nil {
 		code := replyCode(err)
 		_ = writeReply(c, code)
-		proxy.Logf(s.Log, "socks5 %s -> %s: 拨号失败: %v", remote, target, err)
+		proxy.Logf(s.Log, "socks5 %s -> %s: dial failed: %v", remote, target, err)
 		return
 	}
 	defer out.Close()
@@ -162,7 +162,7 @@ func (s *Server) negotiate(c net.Conn) error {
 		return err
 	}
 	if hdr[0] != ver5 {
-		return fmt.Errorf("不支持的版本 %d", hdr[0])
+		return fmt.Errorf("unsupported version %d", hdr[0])
 	}
 	methods := make([]byte, hdr[1])
 	if _, err := io.ReadFull(c, methods); err != nil {
@@ -183,9 +183,9 @@ func (s *Server) negotiate(c net.Conn) error {
 	if !ok {
 		_, _ = c.Write([]byte{ver5, methodNoAccept})
 		if want == methodUserPass {
-			return errors.New("客户端未提供用户名密码认证")
+			return errors.New("client did not offer username/password auth")
 		}
-		return errors.New("客户端未提供无认证方式")
+		return errors.New("client did not offer no-auth method")
 	}
 	if _, err := c.Write([]byte{ver5, want}); err != nil {
 		return err
@@ -200,7 +200,7 @@ func (s *Server) negotiate(c net.Conn) error {
 		return err
 	}
 	if v[0] != 0x01 {
-		return errors.New("认证子协议版本错误")
+		return errors.New("invalid auth subnegotiation version")
 	}
 	user, err := readLV(c)
 	if err != nil {
@@ -212,7 +212,7 @@ func (s *Server) negotiate(c net.Conn) error {
 	}
 	if !proxy.CheckCredentials(wantUser, wantPass, string(user), string(pass)) {
 		_, _ = c.Write([]byte{0x01, 0x01})
-		return errors.New("用户名或密码错误")
+		return errors.New("invalid username or password")
 	}
 	_, err = c.Write([]byte{0x01, 0x00})
 	return err
@@ -243,10 +243,10 @@ func readRequest(r io.Reader) (host string, port int, err error) {
 		return
 	}
 	if h[0] != ver5 {
-		return "", 0, &replyError{repGeneralFailure, "请求版本错误"}
+		return "", 0, &replyError{repGeneralFailure, "invalid request version"}
 	}
 	if h[1] != cmdConnect {
-		return "", 0, &replyError{repCmdNotSupported, fmt.Sprintf("不支持的命令 %d", h[1])}
+		return "", 0, &replyError{repCmdNotSupported, fmt.Sprintf("unsupported command %d", h[1])}
 	}
 	switch h[3] {
 	case atypIPv4:
@@ -267,11 +267,11 @@ func readRequest(r io.Reader) (host string, port int, err error) {
 			return
 		}
 		if len(b) == 0 {
-			return "", 0, &replyError{repGeneralFailure, "域名为空"}
+			return "", 0, &replyError{repGeneralFailure, "empty domain name"}
 		}
 		host = string(b)
 	default:
-		return "", 0, &replyError{repAddrTypeNotSupport, fmt.Sprintf("不支持的地址类型 %d", h[3])}
+		return "", 0, &replyError{repAddrTypeNotSupport, fmt.Sprintf("unsupported address type %d", h[3])}
 	}
 	var p [2]byte
 	if _, err = io.ReadFull(r, p[:]); err != nil {
@@ -279,7 +279,7 @@ func readRequest(r io.Reader) (host string, port int, err error) {
 	}
 	port = int(p[0])<<8 | int(p[1])
 	if port == 0 {
-		return "", 0, &replyError{repGeneralFailure, "端口为 0"}
+		return "", 0, &replyError{repGeneralFailure, "port is 0"}
 	}
 	return host, port, nil
 }

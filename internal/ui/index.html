@@ -191,11 +191,9 @@
 
 <section>
   <h2>出站访问控制（ACL）</h2>
-  <p class="hint">默认拒绝 loopback、本机地址、link-local、组播。每行一个 CIDR 或 IP。判定顺序：拒绝列表 &gt; 允许列表 &gt; 默认规则。</p>
-  <div class="row">
-    <div><label for="acl-allow">允许（放行默认被拒绝的地址）</label><textarea id="acl-allow" class="small" spellcheck="false"></textarea></div>
-    <div><label for="acl-deny">拒绝</label><textarea id="acl-deny" class="small" spellcheck="false"></textarea></div>
-  </div>
+  <p class="hint">默认放行所有出站目标（包括本机地址与 loopback）。每行一个 CIDR 或 IP，命中拒绝列表的目标将被拦截。</p>
+  <label for="acl-deny">拒绝列表</label>
+  <textarea id="acl-deny" class="small" spellcheck="false"></textarea>
 </section>
 
 <section>
@@ -497,7 +495,7 @@ function showLogs(lines) {
 function fill(s) {
   $("wg").value = s.wg_config; $("socks-port").value = s.socks_port; $("http-port").value = s.http_port;
   $("user").value = s.username; $("pass").value = s.password;
-  $("acl-allow").value = s.acl_allow; $("acl-deny").value = s.acl_deny; $("auto").checked = s.auto_connect;
+  $("acl-deny").value = s.acl_deny; $("auto").checked = s.auto_connect;
   $("consoles").textContent = "";
   for (const m of s.consoles || []) addConsoleRow(m);
   $("ra-enable").checked = !!s.remote_admin; $("ra-port").value = s.remote_admin_port;
@@ -526,7 +524,7 @@ function collect() {
     remote_admin: $("ra-enable").checked, remote_admin_port: parseInt($("ra-port").value, 10) || 0,
     wg_config: $("wg").value, socks_port: parseInt($("socks-port").value, 10) || 0,
     http_port: parseInt($("http-port").value, 10) || 0, username: $("user").value, password: $("pass").value,
-    acl_allow: $("acl-allow").value, acl_deny: $("acl-deny").value, auto_connect: $("auto").checked,
+    acl_deny: $("acl-deny").value, auto_connect: $("auto").checked,
     consoles: collectConsoles(), ftp: collectFtp(),
     http_files: collectHttpFiles(), shell: collectShell(),
   };

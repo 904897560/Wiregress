@@ -65,7 +65,6 @@ func TestRoundTripAndNoPlaintextOnDisk(t *testing.T) {
 	s := Defaults()
 	s.Username, s.Password = "alice", "secret-pw"
 	s.WGConfig = wgText()
-	s.ACLAllow = []string{"127.0.0.1"}
 	s.ACLDeny = []string{"10.0.0.0/8"}
 	if err := s.Save(path); err != nil {
 		t.Fatal(err)
@@ -75,6 +74,9 @@ func TestRoundTripAndNoPlaintextOnDisk(t *testing.T) {
 	if strings.Contains(text, "PrivateKey") || strings.Contains(text, s.Password) {
 		t.Fatalf("config.json contains plaintext secrets:\n%s", text)
 	}
+	if strings.Contains(text, `"acl_allow"`) {
+		t.Fatalf("config.json should not write acl_allow:\n%s", text)
+	}
 	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
 		t.Fatalf("perm=%v", st.Mode().Perm())
 	}
@@ -82,7 +84,7 @@ func TestRoundTripAndNoPlaintextOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.WGConfig != s.WGConfig || got.Password != s.Password || got.ACLAllow[0] != "127.0.0.1" || got.ACLDeny[0] != "10.0.0.0/8" {
+	if got.WGConfig != s.WGConfig || got.Password != s.Password || len(got.ACLDeny) != 1 || got.ACLDeny[0] != "10.0.0.0/8" {
 		t.Fatalf("round trip mismatch: %+v", got)
 	}
 	if err := got.Validate(); err != nil {
@@ -90,6 +92,28 @@ func TestRoundTripAndNoPlaintextOnDisk(t *testing.T) {
 	}
 	if len(got.Secrets()) != 2 { // 密码 + 私钥（样例没有 PresharedKey）
 		t.Fatalf("secrets: %v", got.Secrets())
+	}
+}
+
+func TestLegacyACLAllowIgnoredOnLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	raw := `{"version":1,"socks_port":1080,"http_port":8080,"username":"","password_enc":"","acl_allow":["127.0.0.1"],"acl_deny":["10.0.0.0/8"],"auto_connect":true}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("load legacy config: %v", err)
+	}
+	if len(got.ACLDeny) != 1 || got.ACLDeny[0] != "10.0.0.0/8" {
+		t.Fatalf("acl_deny = %v", got.ACLDeny)
+	}
+	if err := got.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(path)
+	if strings.Contains(string(after), `"acl_allow"`) {
+		t.Fatalf("acl_allow should not be persisted after resave:\n%s", after)
 	}
 }
 
@@ -101,18 +125,17 @@ func TestValidate(t *testing.T) {
 		return s
 	}
 	cases := map[string]func(*Settings){
-		"port 0":        func(s *Settings) { s.SocksPort = 0 },
-		"port too big":  func(s *Settings) { s.HTTPPort = 70000 },
-		"same port":     func(s *Settings) { s.HTTPPort = s.SocksPort },
-		"blank user":    func(s *Settings) { s.Username = " " },
-		"user only":     func(s *Settings) { s.Password = "" },
-		"pass only":     func(s *Settings) { s.Username = "" },
-		"colon user":    func(s *Settings) { s.Username = "a:b" },
-		"long user":     func(s *Settings) { s.Username = strings.Repeat("a", 256) },
-		"long pass":     func(s *Settings) { s.Password = strings.Repeat("a", 256) },
-		"bad acl allow": func(s *Settings) { s.ACLAllow = []string{"zzz"} },
-		"bad acl deny":  func(s *Settings) { s.ACLDeny = []string{"1.2.3.4/99"} },
-		"bad wg":        func(s *Settings) { s.WGConfig = "[Interface]\n" },
+		"port 0":       func(s *Settings) { s.SocksPort = 0 },
+		"port too big": func(s *Settings) { s.HTTPPort = 70000 },
+		"same port":    func(s *Settings) { s.HTTPPort = s.SocksPort },
+		"blank user":   func(s *Settings) { s.Username = " " },
+		"user only":    func(s *Settings) { s.Password = "" },
+		"pass only":    func(s *Settings) { s.Username = "" },
+		"colon user":   func(s *Settings) { s.Username = "a:b" },
+		"long user":    func(s *Settings) { s.Username = strings.Repeat("a", 256) },
+		"long pass":    func(s *Settings) { s.Password = strings.Repeat("a", 256) },
+		"bad acl deny": func(s *Settings) { s.ACLDeny = []string{"1.2.3.4/99"} },
+		"bad wg":       func(s *Settings) { s.WGConfig = "[Interface]\n" },
 	}
 	for name, mut := range cases {
 		s := base()

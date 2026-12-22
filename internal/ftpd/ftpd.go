@@ -179,7 +179,7 @@ func (s *Server) serveConn(c net.Conn, nw Network) {
 		s.mu.Unlock()
 		_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		_, _ = c.Write([]byte("421 Too many connections, try again later\r\n"))
-		proxy.Logf(s.Log, "FTP %s 连接被拒绝: 连接数已达上限 %d", c.RemoteAddr(), opt.maxConns)
+		proxy.Logf(s.Log, "FTP %s connection rejected: max connections %d reached", c.RemoteAddr(), opt.maxConns)
 		return
 	}
 	sess := newSession(s, c, nw, opt)

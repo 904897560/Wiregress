@@ -155,7 +155,6 @@ type settingsDTO struct {
 	HTTPPort    int    `json:"http_port"`
 	Username    string `json:"username"`
 	Password    string `json:"password"`
-	ACLAllow    string `json:"acl_allow"`
 	ACLDeny     string `json:"acl_deny"`
 	AutoConnect bool   `json:"auto_connect"`
 
@@ -282,7 +281,6 @@ func (w *Web) state(withSettings bool) map[string]any {
 			HTTPPort:    s.HTTPPort,
 			Username:    s.Username,
 			Password:    password,
-			ACLAllow:    strings.Join(s.ACLAllow, "\n"),
 			ACLDeny:     strings.Join(s.ACLDeny, "\n"),
 			AutoConnect: s.AutoConnect,
 			Consoles:    consoles,
@@ -326,7 +324,7 @@ func (w *Web) handleSave(rw http.ResponseWriter, r *http.Request) {
 	if d.RemoteAdminPort != 0 { // 缺省（0）沿用原端口
 		s.RemoteAdminPort = d.RemoteAdminPort
 	}
-	s.ACLAllow, s.ACLDeny = splitLines(d.ACLAllow), splitLines(d.ACLDeny)
+	s.ACLDeny = splitLines(d.ACLDeny)
 	s.AutoConnect = d.AutoConnect
 	if d.FTP != nil { // 缺省沿用原设置
 		f := *d.FTP

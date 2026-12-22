@@ -25,15 +25,15 @@ func main() {
 // logSidecar 记录使用的同目录配置文件和被跳过的文件（不记录内容）。
 func logSidecar(logger *log.Logger, res config.SidecarResult, err error) {
 	for _, sk := range res.Skipped {
-		logger.Printf("同目录配置文件 %s 无效，已跳过: %s", filepath.Base(sk.Path), sk.Reason)
+		logger.Printf("sidecar config %s is invalid, skipped: %s", filepath.Base(sk.Path), sk.Reason)
 	}
 	switch {
 	case err != nil:
-		logger.Printf("同目录配置错误: %v", err)
+		logger.Printf("sidecar config error: %v", err)
 	case res.Found && res.Imported:
-		logger.Printf("使用同目录配置文件 %s（内容有变化，已导入）", filepath.Base(res.Path))
+		logger.Printf("using sidecar config %s (changed, imported)", filepath.Base(res.Path))
 	case res.Found:
-		logger.Printf("使用同目录配置文件 %s（内容未变化，保留本机配置）", filepath.Base(res.Path))
+		logger.Printf("using sidecar config %s (unchanged, keeping local config)", filepath.Base(res.Path))
 	}
 }
 
@@ -61,16 +61,16 @@ func run() error {
 	cfgPath := filepath.Join(dir, "config.json")
 	// 从旧版 wgproxy 迁移配置（新目录没有 config.json 而旧目录有时复制，不删除旧目录）。
 	if res, err := platform.MigrateLegacy(dir); err != nil {
-		logger.Printf("迁移旧版配置失败: %v", err)
+		logger.Printf("failed to migrate legacy config: %v", err)
 	} else if res.ConfigCopied {
-		logger.Printf("已从旧版 wgproxy 目录迁移配置: %s -> %s", res.From, res.To)
+		logger.Printf("migrated legacy wgproxy config: %s -> %s", res.From, res.To)
 	}
 	if err := platform.MigrateAutostart(); err != nil {
-		logger.Printf("迁移开机自启项失败: %v", err)
+		logger.Printf("failed to migrate autostart entry: %v", err)
 	}
 	set, err := config.Load(cfgPath)
 	if err != nil {
-		logger.Printf("读取配置失败: %v", err)
+		logger.Printf("failed to load config: %v", err)
 		return err
 	}
 
@@ -78,16 +78,16 @@ func run() error {
 	var sidecar config.SidecarResult
 	var sidecarErr error
 	if exeDir, err := config.ExeDir(); err != nil {
-		logger.Printf("无法确定 exe 所在目录，跳过同目录配置: %v", err)
+		logger.Printf("cannot determine executable directory, skipping sidecar config: %v", err)
 	} else {
 		sidecar, sidecarErr = config.ImportSidecar(exeDir, set)
 		logSidecar(logger, sidecar, sidecarErr)
 		if sidecar.Imported {
 			if err := set.Validate(); err != nil {
-				logger.Printf("同目录配置导入后校验失败: %v", err)
+				logger.Printf("imported sidecar config failed validation: %v", err)
 			}
 			if err := set.Save(cfgPath); err != nil {
-				logger.Printf("保存同目录配置失败: %v", err)
+				logger.Printf("failed to save sidecar config: %v", err)
 			}
 		}
 	}
@@ -112,13 +112,13 @@ func run() error {
 		return err
 	}
 	defer web.Close()
-	logger.Printf("Wiregress %s 启动，配置页监听 127.0.0.1:%d", version.String(), web.Port())
+	logger.Printf("Wiregress %s started, web UI listening on 127.0.0.1:%d", version.String(), web.Port())
 
 	if sidecar.Found {
 		// 有有效的同目录配置：每次启动都自动连接，忽略 AutoConnect，不打开浏览器。
 		go func() {
 			if err := app.Connect(); err != nil {
-				logger.Printf("自动连接失败: %v", err)
+				logger.Printf("auto-connect failed: %v", err)
 			}
 		}()
 	} else if set.WGConfig == "" {
@@ -127,7 +127,7 @@ func run() error {
 	} else if set.AutoConnect {
 		go func() {
 			if err := app.Connect(); err != nil {
-				logger.Printf("自动连接失败: %v", err)
+				logger.Printf("auto-connect failed: %v", err)
 			}
 		}()
 	}

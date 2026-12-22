@@ -145,7 +145,7 @@ func (s *Service) serveFTP(srv *ftpd.Server, x *ftpListener, nw ftpd.Network) {
 	go func() {
 		if err := srv.Serve(x.l, nw); err != nil && !x.closed.Load() && !errors.Is(err, ftpd.ErrServerClosed) {
 			s.setFTPErr(err)
-			proxy.Logf(s.log, "FTP 服务退出: %v", err)
+			proxy.Logf(s.log, "FTP service exited: %v", err)
 		}
 	}()
 }
@@ -207,7 +207,7 @@ func (s *Service) ftpMove(old, set config.FTPSettings) (m move, change string, o
 			}
 			s.setFTPErr(nil)
 		}
-		return m, "FTP（关闭）", true
+		return m, "FTP (disabled)", true
 	}
 
 	prev := s.ftp
@@ -228,7 +228,7 @@ func (s *Service) ftpMove(old, set config.FTPSettings) (m move, change string, o
 			}
 		}
 		m.commit = func() { s.ftp = st; s.setFTPErr(nil) }
-		return m, fmt.Sprintf("FTP（开启，端口 %d）", set.Port), true
+		return m, fmt.Sprintf("FTP (enabled, port %d)", set.Port), true
 	}
 
 	// 已开启，设置变化。
@@ -299,5 +299,5 @@ func (s *Service) ftpMove(old, set config.FTPSettings) (m move, change string, o
 		prev.lns, prev.set = lns, set
 		s.setFTPErr(nil)
 	}
-	return m, "FTP 设置", true
+	return m, "FTP settings", true
 }

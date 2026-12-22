@@ -43,13 +43,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	cfgPath := flag.String("config", def, "config.json 路径")
-	importFile := flag.String("import", "", "导入 wg-quick 配置文件并保存到 config.json 后再启动")
-	withWeb := flag.Bool("web", false, "同时启动本地配置页并打印其地址")
-	showPass := flag.Bool("show-password", false, "在终端打印代理密码")
-	logFile := flag.String("log", "", "日志文件路径（默认只输出到 stderr）")
-	duration := flag.Duration("duration", 0, "运行指定时长后退出（0 表示一直运行，用于脚本和测试）")
-	showVersion := flag.Bool("version", false, "打印版本号后退出")
+	cfgPath := flag.String("config", def, "path to config.json")
+	importFile := flag.String("import", "", "import a wg-quick config file into config.json before starting")
+	withWeb := flag.Bool("web", false, "also start the local web UI and print its URL")
+	showPass := flag.Bool("show-password", false, "print the proxy password to stderr")
+	logFile := flag.String("log", "", "log file path (default: stderr only)")
+	duration := flag.Duration("duration", 0, "exit after the given duration (0 means run until interrupted)")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("Wiregress", version.String())
@@ -59,9 +59,9 @@ func run() error {
 	if *cfgPath == def {
 		// 默认路径下，从旧版 wgproxy 目录迁移配置（不删除旧目录）。
 		if res, err := platform.MigrateLegacy(filepath.Dir(def)); err != nil {
-			fmt.Fprintln(os.Stderr, "迁移旧版配置失败:", err)
+			fmt.Fprintln(os.Stderr, "failed to migrate legacy config:", err)
 		} else if res.ConfigCopied {
-			fmt.Fprintf(os.Stderr, "已从旧版 wgproxy 目录迁移配置: %s -> %s\n", res.From, res.To)
+			fmt.Fprintf(os.Stderr, "migrated legacy wgproxy config: %s -> %s\n", res.From, res.To)
 		}
 	}
 
@@ -74,19 +74,19 @@ func run() error {
 	var sidecarErr error
 	if *cfgPath == def {
 		if exeDir, err := config.ExeDir(); err != nil {
-			fmt.Fprintln(os.Stderr, "无法确定 exe 所在目录，跳过同目录配置:", err)
+			fmt.Fprintln(os.Stderr, "cannot determine executable directory, skipping sidecar config:", err)
 		} else {
 			sidecar, sidecarErr = config.ImportSidecar(exeDir, set)
 			for _, sk := range sidecar.Skipped {
-				fmt.Fprintf(os.Stderr, "同目录配置文件 %s 无效，已跳过: %s\n", filepath.Base(sk.Path), sk.Reason)
+				fmt.Fprintf(os.Stderr, "sidecar config %s is invalid, skipped: %s\n", filepath.Base(sk.Path), sk.Reason)
 			}
 			switch {
 			case sidecarErr != nil:
-				fmt.Fprintln(os.Stderr, "同目录配置错误:", sidecarErr)
+				fmt.Fprintln(os.Stderr, "sidecar config error:", sidecarErr)
 			case sidecar.Found && sidecar.Imported:
-				fmt.Fprintf(os.Stderr, "使用同目录配置文件 %s（内容有变化，已导入）\n", filepath.Base(sidecar.Path))
+				fmt.Fprintf(os.Stderr, "using sidecar config %s (changed, imported)\n", filepath.Base(sidecar.Path))
 			case sidecar.Found:
-				fmt.Fprintf(os.Stderr, "使用同目录配置文件 %s（内容未变化，保留本机配置）\n", filepath.Base(sidecar.Path))
+				fmt.Fprintf(os.Stderr, "using sidecar config %s (unchanged, keeping local config)\n", filepath.Base(sidecar.Path))
 			}
 			if sidecar.Imported {
 				if err := set.Validate(); err != nil {
@@ -112,7 +112,7 @@ func run() error {
 		}
 	}
 	if set.WGConfig == "" {
-		return fmt.Errorf("配置里没有 WireGuard 配置，请用 -import 导入，或加 -web 在配置页粘贴（%s）", *cfgPath)
+		return fmt.Errorf("no WireGuard config found; import one with -import or pass -web to paste it in the web UI (%s)", *cfgPath)
 	}
 
 	logw, err := logx.New(logx.Options{Path: *logFile})
@@ -145,7 +145,7 @@ func run() error {
 			return err
 		}
 		defer web.Close()
-		fmt.Fprintln(os.Stderr, "配置页:", web.URL())
+		fmt.Fprintln(os.Stderr, "Web UI:", web.URL())
 	}
 
 	if err := app.Connect(); err != nil {
@@ -153,26 +153,26 @@ func run() error {
 	}
 	defer svc.Stop()
 
-	logger.Printf("Wiregress %s 启动", version.String())
-	fmt.Fprintf(os.Stderr, "配置文件: %s\n", *cfgPath)
+	logger.Printf("Wiregress %s started", version.String())
+	fmt.Fprintf(os.Stderr, "Config file: %s\n", *cfgPath)
 	if set.Password == "" {
-		fmt.Fprintln(os.Stderr, "认证: 关闭")
+		fmt.Fprintln(os.Stderr, "Auth: disabled")
 	} else {
-		fmt.Fprintf(os.Stderr, "用户名: %s\n", set.Username)
+		fmt.Fprintf(os.Stderr, "Username: %s\n", set.Username)
 		if *showPass {
-			fmt.Fprintf(os.Stderr, "密码: %s\n", set.Password)
+			fmt.Fprintf(os.Stderr, "Password: %s\n", set.Password)
 		} else {
-			fmt.Fprintln(os.Stderr, "密码: （已隐藏，使用 -show-password 显示）")
+			fmt.Fprintln(os.Stderr, "Password: (hidden, use -show-password to display)")
 		}
 	}
-	fmt.Fprintf(os.Stderr, "监听: %v\n", svc.Status().Listen)
+	fmt.Fprintf(os.Stderr, "Listen: %v\n", svc.Status().Listen)
 	if a := svc.Status().AdminListen; len(a) > 0 {
-		fmt.Fprintf(os.Stderr, "远程管理: %v\n", a)
+		fmt.Fprintf(os.Stderr, "Remote admin: %v\n", a)
 	}
 	if f := svc.Status().FTP.Listen; len(f) > 0 {
 		fmt.Fprintf(os.Stderr, "FTP: %v\n", f)
 	}
-	fmt.Fprintln(os.Stderr, "按 Ctrl+C 退出")
+	fmt.Fprintln(os.Stderr, "Press Ctrl+C to exit")
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)

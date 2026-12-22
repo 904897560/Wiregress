@@ -343,7 +343,7 @@ func TestLoginSuccessAndEcho(t *testing.T) {
 	c.readUntil("ls\r")
 	p.waitInput(t, "dir\rls\r")
 
-	if !strings.Contains(e.log.String(), "登录成功") {
+	if !strings.Contains(e.log.String(), "login succeeded") {
 		t.Fatalf("日志里没有登录成功:\n%s", e.log.String())
 	}
 }
@@ -394,7 +394,7 @@ func TestWrongPSKRetriesThenDisconnect(t *testing.T) {
 		t.Fatalf("认证失败不应创建进程: %d", n)
 	}
 	log := e.log.String()
-	if strings.Count(log, "登录失败") != 3 {
+	if strings.Count(log, "login failed") != 3 {
 		t.Fatalf("应记 3 次登录失败:\n%s", log)
 	}
 	if strings.Contains(log, otherPSK) || strings.Contains(log, "not even base64") {
@@ -420,7 +420,7 @@ func TestSharedLimiterLocksShell(t *testing.T) {
 	if !strings.Contains(got, "已锁定") || strings.Contains(got, "PresharedKey: ") {
 		t.Fatalf("锁定后应直接提示并断开: %q", got)
 	}
-	if !strings.Contains(e.log.String(), "已锁定") {
+	if !strings.Contains(e.log.String(), "locked out") {
 		t.Fatalf("日志应记录锁定:\n%s", e.log.String())
 	}
 	// 锁定期过后恢复
@@ -661,10 +661,10 @@ func TestProcessExitDisconnects(t *testing.T) {
 		t.Fatalf("进程退出前的输出应送达: %q", rest)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(e.log.String(), "会话结束") && time.Now().Before(deadline) {
+	for !strings.Contains(e.log.String(), "session ended") && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !strings.Contains(e.log.String(), "会话结束") {
+	if !strings.Contains(e.log.String(), "session ended") {
 		t.Fatalf("日志应记录会话结束:\n%s", e.log.String())
 	}
 }
@@ -718,7 +718,7 @@ func TestSpawnFailure(t *testing.T) {
 	if !strings.Contains(rest, "启动 shell 失败") || !strings.Contains(rest, "仅支持 Windows") {
 		t.Fatalf("启动失败的提示: %q", rest)
 	}
-	if !strings.Contains(e.log.String(), "启动 powershell 失败") {
+	if !strings.Contains(e.log.String(), "failed to start powershell") {
 		t.Fatalf("日志:\n%s", e.log.String())
 	}
 }
@@ -745,7 +745,7 @@ func TestLogsDoNotContainInputOrOutput(t *testing.T) {
 	c.c.Close()
 	p.waitKilled(t)
 	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(e.log.String(), "会话结束") && time.Now().Before(deadline) {
+	for !strings.Contains(e.log.String(), "session ended") && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	log := e.log.String()

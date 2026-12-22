@@ -75,7 +75,6 @@ func (a *App) Settings() config.Settings {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	c := *a.set
-	c.ACLAllow = append([]string(nil), a.set.ACLAllow...)
 	c.ACLDeny = append([]string(nil), a.set.ACLDeny...)
 	c.Consoles = append([]config.ConsoleMapping(nil), a.set.Consoles...)
 	c.FTP.Listen = append([]string(nil), a.set.FTP.Listen...)
@@ -111,7 +110,7 @@ func (a *App) connectLocked() error {
 	defer cancel()
 	err := a.Svc.Start(ctx, &set)
 	if err != nil {
-		proxy.Logf(a.Logger, "连接失败: %v", err)
+		proxy.Logf(a.Logger, "connect failed: %v", err)
 	}
 	return err
 }
@@ -139,12 +138,12 @@ func (a *App) Save(s *config.Settings) (reconnected bool, err error) {
 	a.set = s
 	a.refreshSecrets()
 	a.mu.Unlock()
-	proxy.Logf(a.Logger, "配置已保存")
+	proxy.Logf(a.Logger, "config saved")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	reconnected, err = a.Svc.Apply(ctx, s)
 	if err != nil {
-		proxy.Logf(a.Logger, "应用配置失败: %v", err)
+		proxy.Logf(a.Logger, "failed to apply config: %v", err)
 		return reconnected, fmt.Errorf("已保存，但应用失败: %w", err)
 	}
 	return reconnected, nil

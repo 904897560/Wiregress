@@ -32,7 +32,7 @@ VPN client 和 Wiregress 都是**主动连出**到中转服务器，所以现场
 
 ## 下载
 
-在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`（Windows）或 `wiregress-<版本>-linux-amd64.tar.gz`（Linux x86_64 命令行版 + `docker-compose.yml`）。Windows 解压后直接运行 `wiregress.exe`，不需要安装，也不需要管理员权限；Linux 容器部署可直接拉取华为云公开镜像 `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.2`（或 `:latest`）并配合 [docker-compose.yml](docker-compose.yml) 启动。当前版本是 0.5.2，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
+在 [Releases](https://github.com/904897560/Wiregress/releases) 下载 `wiregress-<版本>-windows-amd64.zip`（Windows）或 `wiregress-<版本>-linux-amd64.tar.gz`（Linux x86_64 命令行版 + `docker-compose.yml`）。Windows 解压后直接运行 `wiregress.exe`，不需要安装，也不需要管理员权限；Linux 容器部署可直接拉取华为云公开镜像 `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.3`（或 `:latest`）并配合 [docker-compose.yml](docker-compose.yml) 启动。当前版本是 0.5.3，Windows 上的托盘、开机自启等功能尚未经过充分的实机测试，欢迎提交 issue。
 
 ## 典型场景：二线工程师远程接入现场管理网
 
@@ -103,7 +103,7 @@ go test ./...
 
 ### Docker 部署（Linux x86_64）
 
-已发布公开 `linux/amd64` 镜像：`swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.2`（同时提供 `:latest` 标签）。将 `wiregress.conf` 放在 [docker-compose.yml](docker-compose.yml) 同目录后启动：
+已发布公开 `linux/amd64` 镜像：`swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.3`（同时提供 `:latest` 标签）。将 `wiregress.conf` 放在 [docker-compose.yml](docker-compose.yml) 同目录后启动：
 
 ```sh
 docker compose up -d
@@ -140,18 +140,17 @@ docker compose up -d
 | 代理 | SOCKS5 端口（默认 1080）、HTTP 端口（默认 8080）、用户名、密码（都留空则不认证） |
 | Console 映射 | 每个映射一行：启用开关、COM 口、TCP 端口、波特率、数据位、校验、停止位。详见 [Console over Telnet](#console-over-telnet) |
 | 远程管理 | 开关、端口、远程访问地址（来自状态）、WireGuard 配置里是否有 PresharedKey。详见[远程管理](#远程管理) |
-| ACL | 允许、拒绝两个 CIDR 列表 |
+| ACL | 拒绝 CIDR/IP 列表（默认放行所有出站目标） |
 | 最近日志 | 最近 200 行 |
 
 运行中保存配置时，只有修改了 WireGuard 配置才会重连。其他修改直接生效、不重连：修改代理端口、ACL、代理认证只影响之后的新连接，已建立的连接不断开（改端口时旧端口停止接受新连接）；修改某个 Console 映射只断开该映射的会话，其他映射不受影响；修改远程管理端口或开关只重建远程管理的监听。新端口监听失败时，旧设置保持不变并提示错误。已知限制：不能在同一次保存里把某个端口改成本次正在释放的旧端口（例如对调 SOCKS 与 HTTP 端口），需要分两次保存。
 
 ### 出站访问控制（ACL）
 
-判定顺序：**拒绝列表 > 允许列表 > 默认规则**。
+判定顺序：**拒绝列表 > 默认全放行**。
 
-- 默认规则拒绝：loopback（`127.0.0.0/8`、`::1`）、未指定地址、link-local（`169.254.0.0/16`、`fe80::/10`）、组播、以及 Windows 本机网卡上的地址。
-- "允许"列表用来放行默认被拒绝的地址，例如 `127.0.0.1`。它不是白名单：不在列表里的公网地址照常允许。
-- 要限制到只能访问某些网段，把其余网段写进"拒绝"列表（如 `10.0.0.0/8`、`192.168.0.0/16`）。
+- 默认放行所有合法出站目标（包括宿主机本机网卡地址与 loopback）。
+- 需要拦截某些地址或网段时，每行填写一个 CIDR 或 IP（支持 `#` 注释）加入“拒绝列表”，例如 `127.0.0.0/8`、`::1` 或敏感内网网段。
 - 域名由 Windows 本机解析，**每个解析结果**都要过 ACL，然后用通过检查的 IP 直接拨号，避免二次解析绕过。`::ffff:127.0.0.1` 这类 IPv4-mapped 地址会先还原再检查。
 
 ## Console over Telnet
@@ -442,7 +441,7 @@ internal/ui         配置页（HTTP）与托盘（仅 Windows）
 - 在中转服务器上用防火墙限制哪些 client 能访问 `Wiregress` 的 `1080/8080`（见上文 `iptables` 示例）。
 - 开启认证后，用的是明文 Basic / RFC1929 用户名密码。它们在 WireGuard 隧道里传输，所以链路本身是加密的；不要把这两个端口映射到公网。
 - 程序不会自动生成密码；开启认证时请自己设置足够长的随机密码。程序没有对代理的登录失败做限速（远程管理有限速，见上文）。
-- 默认拒绝 loopback、本机地址和 link-local，是为了防止 client 借代理访问这台 Windows 上的本地服务（含配置页）。放行 `127.0.0.0/8` 之前请想清楚。
+- **出站访问默认全放行，包括 loopback（`127.0.0.1` / `::1`）和宿主机本机网卡地址。** 如果不希望代理客户端访问宿主机本地服务，请把 `127.0.0.0/8`、`::1` 或对应网段加入 ACL 拒绝列表。本机配置页本身仍有随机端口、192 位随机 token 以及 `Host`/`Origin` 校验保护。
 - 配置页的防护：仅监听 `127.0.0.1`、URL 含 192 位随机 token、校验 `Host`（防 DNS rebinding）、写操作要求 `application/json` 且校验 `Origin`（防 CSRF）。同一台机器上的其他用户仍可能通过进程列表或浏览器历史看到 URL，请在多用户机器上谨慎使用。
 - 私钥通过 DPAPI 绑定到当前 Windows 用户，但同一用户下运行的恶意程序同样可以解密。
 - **`wiregress.conf` 里是明文私钥。** 只发给可信的人，任务结束后删除副本。

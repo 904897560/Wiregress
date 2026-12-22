@@ -260,7 +260,7 @@ func (s *Server) handle(c net.Conn) {
 	if len(s.sessions) >= s.maxSessions() {
 		s.mu.Unlock()
 		_ = x.write([]byte("\r\nWiregress: 会话数已达上限\r\n"))
-		s.logf("%s 连接被拒绝: 会话数已达上限 %d", x.remote, s.maxSessions())
+		s.logf("%s connection rejected: max sessions %d reached", x.remote, s.maxSessions())
 		return
 	}
 	if s.sessions == nil {
@@ -287,9 +287,9 @@ func (s *Server) handle(c net.Conn) {
 		return
 	}
 	start := time.Now()
-	s.logf("%s 登录成功", x.remote)
+	s.logf("%s login succeeded", x.remote)
 	x.run(f, buf, left)
-	s.logf("%s 会话结束，时长 %s", x.remote, time.Since(start).Round(time.Second))
+	s.logf("%s session ended, duration %s", x.remote, time.Since(start).Round(time.Second))
 }
 
 // login 完成 PSK 认证。成功时返回登录行之后已经收到的输入（要转交给 shell）。
@@ -298,7 +298,7 @@ func (x *sess) login(f *console.InputFilter, buf []byte) (leftover []byte, ok bo
 	bye := func(msg string) { _ = x.write([]byte(msg)) }
 
 	if s.Limiter != nil && s.Limiter.Locked(x.ip, s.now()) {
-		s.logf("%s 登录被拒绝（已锁定）", x.remote)
+		s.logf("%s login rejected (locked out)", x.remote)
 		bye("\r\nWiregress: 失败次数过多，已锁定，请稍后再试\r\n")
 		return nil, false
 	}
@@ -307,7 +307,7 @@ func (x *sess) login(f *console.InputFilter, buf []byte) (leftover []byte, ok bo
 		psks = s.PSKs()
 	}
 	if len(psks) == 0 {
-		s.logf("%s 登录被拒绝（配置没有 PresharedKey）", x.remote)
+		s.logf("%s login rejected (no PresharedKey configured)", x.remote)
 		bye("\r\nWiregress: 当前配置没有 PresharedKey，无法登录\r\n")
 		return nil, false
 	}
@@ -324,7 +324,7 @@ func (x *sess) login(f *console.InputFilter, buf []byte) (leftover []byte, ok bo
 		if err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
-				s.logf("%s 登录超时", x.remote)
+				s.logf("%s login timed out", x.remote)
 				bye("\r\nWiregress: 登录超时\r\n")
 			}
 			return nil, false
@@ -337,9 +337,9 @@ func (x *sess) login(f *console.InputFilter, buf []byte) (leftover []byte, ok bo
 			bye("\r\n")
 			return rest, true
 		}
-		s.logf("%s 登录失败", x.remote)
+		s.logf("%s login failed", x.remote)
 		if s.Limiter != nil && s.Limiter.Fail(x.ip, s.now()) {
-			s.logf("%s 登录失败次数过多，锁定 %v", x.remote, auth.Lockout)
+			s.logf("%s too many failed logins, locked for %v", x.remote, auth.Lockout)
 			bye("\r\nWiregress: 失败次数过多，已锁定，请稍后再试\r\n")
 			return nil, false
 		}
@@ -400,7 +400,7 @@ func (x *sess) run(f *console.InputFilter, buf []byte, leftover []byte) {
 	cols, rows := x.size()
 	proc, err := s.Spawner.Spawn(s.Program, s.Dir, cols, rows)
 	if err != nil {
-		s.logf("%s 启动 %s 失败: %v", x.remote, s.Program, err)
+		s.logf("%s failed to start %s: %v", x.remote, s.Program, err)
 		_ = x.write([]byte("\r\nWiregress: 启动 shell 失败: " + err.Error() + "\r\n"))
 		return
 	}
@@ -510,7 +510,7 @@ func (x *sess) run(f *console.InputFilter, buf []byte, leftover []byte) {
 
 	switch <-reason {
 	case "idle":
-		s.logf("%s 空闲超时，断开", x.remote)
+		s.logf("%s idle timeout, disconnecting", x.remote)
 		x.terminate(fmt.Sprintf("\r\nWiregress: 空闲 %s 无输入，连接已断开\r\n", durText(s.idleTimeout())))
 	case "exit":
 		// 进程退出：让最后的输出有机会发完。

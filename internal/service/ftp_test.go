@@ -545,14 +545,13 @@ func TestFTPStopClosesEverything(t *testing.T) {
 }
 
 func TestFTPNoACLAndNoAuth(t *testing.T) {
-	// FTP 不受 ACL 约束：默认 ACL 拒绝 127.0.0.1 之类地址，但 FTP 本地监听照样可用；
+	// FTP 不受 ACL 约束：显式拒绝全部地址后，隧道 FTP 照样可用；
 	// 也不要求代理的用户名密码（环境里启用了代理认证）。
 	e, _ := ftpEnv(t, nil)
 	if e.set.Username == "" {
 		t.Fatal("测试环境应启用代理认证")
 	}
 	s := e.next()
-	s.ACLAllow = nil
 	s.ACLDeny = []string{"0.0.0.0/0", "::/0"}
 	e.mustApply(s)
 	c := ftpLogin(t, e.tunnelDial(), tunnelFTPAddr())

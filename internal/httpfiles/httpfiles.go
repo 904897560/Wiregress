@@ -118,11 +118,11 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			rec.status = http.StatusOK
 		}
 		size := rec.n
-		kind := "字节"
+		kind := "bytes"
 		if rec.up > 0 {
-			size, kind = rec.up, "字节（上传）"
+			size, kind = rec.up, "bytes uploaded"
 		}
-		proxy.Logf(s.Log, "HTTP 文件 %s %s %s -> %d (%d %s)", r.RemoteAddr, r.Method, strconv.Quote(r.URL.Path), rec.status, size, kind)
+		proxy.Logf(s.Log, "HTTP files %s %s %s -> %d (%d %s)", r.RemoteAddr, r.Method, strconv.Quote(r.URL.Path), rec.status, size, kind)
 	}()
 
 	switch r.Method {
@@ -140,7 +140,7 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	or, err := os.OpenRoot(root)
 	if err != nil {
-		proxy.Logf(s.Log, "HTTP 文件: 无法打开根目录 %q: %v", root, err)
+		proxy.Logf(s.Log, "HTTP files: failed to open root directory %q: %v", root, err)
 		http.Error(rec, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -263,7 +263,7 @@ func (q *req) fail(err error) {
 	case errors.Is(err, fs.ErrPermission):
 		http.Error(q.w, "forbidden", http.StatusForbidden)
 	default:
-		proxy.Logf(q.s.Log, "HTTP 文件: 内部错误: %v", err)
+		proxy.Logf(q.s.Log, "HTTP files: internal error: %v", err)
 		http.Error(q.w, "internal server error", http.StatusInternalServerError)
 	}
 }

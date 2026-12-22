@@ -3,16 +3,17 @@
 最后更新：2026-12-22
 
 ## 当前版本与仓库状态
-- 当前版本：`0.5.2`（[VERSION](../VERSION)），已启用 GitHub Actions 自动构建、发布与华为云 SWR 镜像推送。
+- 当前版本：`0.5.3`（[VERSION](../VERSION)），已启用 GitHub Actions 自动构建、发布与华为云 SWR 镜像推送。
 - 已发布 GitHub Releases：
-  - `v0.5.2`（Latest）：GitHub Actions CI 与自动发版（云端构建 Windows/Linux 归档并同步推送华为云 SWR 镜像）。
+  - `v0.5.3`（Latest）：英文控制台与共用运行日志、出站 ACL 默认全放行（仅保留拒绝列表）。
+  - `v0.5.2`：GitHub Actions CI 与自动发版（云端构建 Windows/Linux 归档并同步推送华为云 SWR 镜像）。
   - `v0.5.1`：Linux x86_64 静态构建、Docker 镜像与 `docker-compose.yml`（公开镜像托管于华为云 SWR）。
   - `v0.5.0`：HTTP 文件服务 + Telnet Shell（ConPTY + PSK 认证）。
   - `v0.4.0`：本机网卡信息卡片 + 匿名 FTP 服务器。
   - `v0.3.0`：Sidecar 自动上线 + PSK 远程管理 + 保存按需热更新。
   - `v0.2.0`：Console over Telnet。
   - `v0.1.1`：首个正式版（Apache-2.0），取代已撤回的 `v0.1.0`。
-- 变更规格记录：`docs/CHANGE-*.md` 共 9 份，均已实现并合入 `main`。
+- 变更规格记录：`docs/CHANGE-*.md` 共 10 份，均已实现并合入 `main`。
 
 ## 已验证项
 - macOS 交叉编译 `windows/amd64`、`linux/amd64`（`CGO_ENABLED=0`）与 `go vet`（本机 + Windows + Linux 目标）全部通过。

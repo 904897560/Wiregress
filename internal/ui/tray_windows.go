@@ -104,18 +104,18 @@ func onReady(app *App, web *Web) {
 					if app.Svc.Running() {
 						app.Disconnect()
 					} else if err := app.Connect(); err != nil {
-						proxy.Logf(app.Logger, "托盘连接失败: %v", err)
+						proxy.Logf(app.Logger, "tray connect failed: %v", err)
 					}
 					refresh()
 				}()
 			case <-mOpen.ClickedCh:
 				if err := web.Open(platform.OpenBrowser); err != nil {
-					proxy.Logf(app.Logger, "打开浏览器失败: %v", err)
+					proxy.Logf(app.Logger, "failed to open browser: %v", err)
 				}
 			case <-mAuto.ClickedCh:
 				want := !mAuto.Checked()
 				if err := platform.SetAutostart(want); err != nil {
-					proxy.Logf(app.Logger, "设置开机自启失败: %v", err)
+					proxy.Logf(app.Logger, "failed to set autostart: %v", err)
 					continue
 				}
 				if want {

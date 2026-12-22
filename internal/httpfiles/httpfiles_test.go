@@ -709,9 +709,9 @@ func TestLogFormat(t *testing.T) {
 	e.write("a.txt", "12345")
 	e.do("GET", "/a.txt", nil, nil)
 	e.do("PUT", "/b.txt", strings.NewReader("abc"), nil)
-	e.waitLog(`PUT "/b.txt" -> 201 (3 字节（上传）)`)
+	e.waitLog(`PUT "/b.txt" -> 201 (3 bytes uploaded)`)
 	log := e.log.String()
-	if !strings.Contains(log, `GET "/a.txt" -> 200 (5 字节)`) || !strings.Contains(log, "127.0.0.1:") {
+	if !strings.Contains(log, `GET "/a.txt" -> 200 (5 bytes)`) || !strings.Contains(log, "127.0.0.1:") {
 		t.Fatalf("日志不含远端地址、方法、路径、状态码和字节数:\n%s", log)
 	}
 }

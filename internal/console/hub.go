@@ -147,11 +147,11 @@ func (h *Hub) handle(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	proxy.Logf(h.log, "console %s: %s 已连接", h.name, c.remote)
+	proxy.Logf(h.log, "console %s: %s connected", h.name, c.remote)
 	go h.writeLoop(c)
 	h.readLoop(c, p)
 	h.leave(c)
-	proxy.Logf(h.log, "console %s: %s 已断开", h.name, c.remote)
+	proxy.Logf(h.log, "console %s: %s disconnected", h.name, c.remote)
 }
 
 // join 登记连接；必要时打开串口。成功时 c.q 里已有协商字节、回放和提示行。
@@ -165,13 +165,13 @@ func (h *Hub) join(c *client) (Port, error) {
 		p, err := h.open(h.name, h.params)
 		if err != nil {
 			h.lastErr = fmt.Sprintf("打开 %s 失败: %v", h.name, err)
-			proxy.Logf(h.log, "console %s: %s 连接时打开串口失败: %v", h.name, c.remote, err)
+			proxy.Logf(h.log, "console %s: %s failed to open serial port: %v", h.name, c.remote, err)
 			return nil, openError{err}
 		}
 		h.port = p
 		h.replay = h.replay[:0]
 		h.lastErr = ""
-		proxy.Logf(h.log, "console %s: 已打开串口 (%s)", h.name, h.params)
+		proxy.Logf(h.log, "console %s: serial port opened (%s)", h.name, h.params)
 		go h.readPort(p)
 	}
 	h.clients[c] = struct{}{}
@@ -191,7 +191,7 @@ func (h *Hub) leave(c *client) {
 		if len(h.clients) == 0 && h.port != nil {
 			_ = h.port.Close()
 			h.port = nil
-			proxy.Logf(h.log, "console %s: 最后一个连接已断开，已关闭串口", h.name)
+			proxy.Logf(h.log, "console %s: last client disconnected, serial port closed", h.name)
 		}
 	}
 	h.mu.Unlock()
@@ -278,7 +278,7 @@ func (h *Hub) sendBreak() error {
 	err := p.Break(breakDuration)
 	h.wmu.Unlock()
 	if err != nil {
-		proxy.Logf(h.log, "console %s: 发送 break 失败: %v", h.name, err)
+		proxy.Logf(h.log, "console %s: failed to send break: %v", h.name, err)
 	}
 	return nil // break 失败不影响会话
 }
@@ -314,7 +314,7 @@ func (h *Hub) broadcast(p Port, data []byte) {
 		select {
 		case c.q <- chunk:
 		default:
-			proxy.Logf(h.log, "console %s: %s 接收太慢，已断开", h.name, c.remote)
+			proxy.Logf(h.log, "console %s: %s too slow, disconnected", h.name, c.remote)
 			h.dropLocked(c, false)
 		}
 	}
@@ -330,7 +330,7 @@ func (h *Hub) fail(p Port, err error) {
 	h.port = nil
 	_ = p.Close()
 	h.lastErr = fmt.Sprintf("串口错误: %v", err)
-	proxy.Logf(h.log, "console %s: 串口错误，断开所有连接: %v", h.name, err)
+	proxy.Logf(h.log, "console %s: serial port error, disconnecting all clients: %v", h.name, err)
 	msg := []byte(fmt.Sprintf("\r\nWiregress: %s 串口错误: %v，连接已断开\r\n", h.name, err))
 	for c := range h.clients {
 		select {

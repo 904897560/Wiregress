@@ -253,7 +253,7 @@ func TestRemoteNoPSK(t *testing.T) {
 	}
 	var logged bool
 	for _, l := range e.log.Lines(100) {
-		if strings.Contains(l, "没有 PresharedKey") {
+		if strings.Contains(l, "no PresharedKey") {
 			logged = true
 		}
 	}
@@ -479,10 +479,7 @@ func TestRemoteLogsDoNotContainPSK(t *testing.T) {
 	c.post("/api/disconnect", "{}")
 	c.post("/api/logout", "{}")
 	joined := strings.Join(e.log.Lines(200), "\n")
-	for _, want := range []string{"登录失败", "登录成功", "/ 请求 api/disconnect", "退出登录"} {
-		_ = want
-	}
-	for _, want := range []string{"登录失败", "登录成功", "api/disconnect", "退出登录", "127.0.0.1"} {
+	for _, want := range []string{"login failed", "login succeeded", "api/disconnect", "logged out", "127.0.0.1"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("log missing %q:\n%s", want, joined)
 		}
@@ -498,7 +495,7 @@ func TestRemoteLockoutIsLogged(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		c.login(key(9))
 	}
-	if !strings.Contains(strings.Join(e.log.Lines(200), "\n"), "锁定") {
+	if !strings.Contains(strings.Join(e.log.Lines(200), "\n"), "locked") {
 		t.Fatal("lockout not logged")
 	}
 }

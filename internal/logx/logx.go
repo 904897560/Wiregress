@@ -96,10 +96,10 @@ func (w *Writer) Redact(s string) string {
 
 func (w *Writer) redact(s string) string {
 	for _, sec := range w.secrets {
-		s = strings.ReplaceAll(s, sec, "[已隐藏]")
+		s = strings.ReplaceAll(s, sec, "[redacted]")
 	}
-	s = keyPattern.ReplaceAllString(s, "[已隐藏密钥]")
-	s = hexKeyPattern.ReplaceAllString(s, "[已隐藏密钥]")
+	s = keyPattern.ReplaceAllString(s, "[redacted key]")
+	s = hexKeyPattern.ReplaceAllString(s, "[redacted key]")
 	return s
 }
 

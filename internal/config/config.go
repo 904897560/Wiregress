@@ -219,8 +219,7 @@ type Settings struct {
 	HTTPPort    int
 	Username    string
 	Password    string
-	ACLAllow    []string // 每项一个 CIDR 或 IP
-	ACLDeny     []string
+	ACLDeny     []string // 每项一个 CIDR 或 IP
 	AutoConnect bool
 	Consoles    []ConsoleMapping
 
@@ -245,7 +244,6 @@ type file struct {
 	HTTPPort    int      `json:"http_port"`
 	Username    string   `json:"username"`
 	PasswordEnc string   `json:"password_enc"`
-	ACLAllow    []string `json:"acl_allow"`
 	ACLDeny     []string `json:"acl_deny"`
 	AutoConnect bool     `json:"auto_connect"`
 
@@ -310,7 +308,6 @@ func Load(path string) (*Settings, error) {
 		SocksPort:   f.SocksPort,
 		HTTPPort:    f.HTTPPort,
 		Username:    f.Username,
-		ACLAllow:    f.ACLAllow,
 		ACLDeny:     f.ACLDeny,
 		AutoConnect: f.AutoConnect,
 		Consoles:    f.Consoles, // 旧配置文件没有该字段时为空列表
@@ -372,7 +369,6 @@ func (s *Settings) Save(path string) error {
 		SocksPort:   s.SocksPort,
 		HTTPPort:    s.HTTPPort,
 		Username:    s.Username,
-		ACLAllow:    nonNil(s.ACLAllow),
 		ACLDeny:     nonNil(s.ACLDeny),
 		AutoConnect: s.AutoConnect,
 		Consoles:    append([]ConsoleMapping{}, s.Consoles...),
@@ -472,9 +468,6 @@ func (s *Settings) Validate() error {
 	}
 	if len(s.Username) > 255 || len(s.Password) > 255 {
 		return errors.New("用户名和密码不能超过 255 字节")
-	}
-	if _, err := acl.ParseList(s.ACLAllow); err != nil {
-		return fmt.Errorf("允许列表: %w", err)
 	}
 	if _, err := acl.ParseList(s.ACLDeny); err != nil {
 		return fmt.Errorf("拒绝列表: %w", err)
@@ -726,15 +719,11 @@ func checkPort(name string, p int) error {
 
 // ACL 构造 ACL 对象。
 func (s *Settings) ACL() (*acl.ACL, error) {
-	allow, err := acl.ParseList(s.ACLAllow)
-	if err != nil {
-		return nil, err
-	}
 	deny, err := acl.ParseList(s.ACLDeny)
 	if err != nil {
 		return nil, err
 	}
-	return acl.New(allow, deny), nil
+	return acl.New(deny), nil
 }
 
 // Secrets 返回需要在日志中脱敏的字符串。

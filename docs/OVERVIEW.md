@@ -1,12 +1,12 @@
 # Wiregress 项目概览
 
 ## 项目定位
-- 仓库：`https://github.com/904897560/Wiregress`（Apache-2.0，当前已发布版本 `v0.5.2`）。
+- 仓库：`https://github.com/904897560/Wiregress`（Apache-2.0，当前已发布版本 `v0.5.3`）。
 - 目标：免安装、无需管理员权限的 Windows 托盘程序。通过用户态 WireGuard（`wireguard-go` + gVisor `netstack`）反向连入中转服务器，在不改 Windows 路由表和网卡的前提下，为远端工程师提供现场网络接入与运维能力。
 - 典型场景：一线工程师的 Windows 电脑通过 Wi-Fi 连外网、有线口接现场管理网，二线工程师经中转服务器使用代理、Console、文件服务和终端操作现场设备，避免远程桌面卡顿、单人独占和键位冲突。
 
-## 当前核心能力（v0.5.2）
-- **SOCKS5 / HTTP 代理**：只监听隧道 IP（默认 `1080` / `8080`），出站走 Windows 本机网络，支持域名在 Windows 侧解析（`socks5h://`），认证可选（默认关闭），带出站 ACL（先解析域名再按 IP 检查，默认拒绝 loopback/本机/link-local）。
+## 当前核心能力（v0.5.3）
+- **SOCKS5 / HTTP 代理**：只监听隧道 IP（默认 `1080` / `8080`），出站走本机网络，支持域名在代理端解析（`socks5h://`），认证可选（默认关闭），带出站 ACL（默认全放行，仅按拒绝列表拦截；域名先解析再逐个检查 IP）。
 - **Console over Telnet**：列出 Windows COM 口与 USB 友好名称，将多个 COM 口映射为隧道 IP 上的 Telnet 端口（默认 `2001` 起），支持基础 Telnet 协商、`IAC BRK`、多人共享会话与 4 KiB 回放，首个连接打开串口、最后一个关闭。
 - **免配置上线（Sidecar）**：优先读取 exe 同目录 `wiregress.conf`，否则按文件名顺序取首个有效 `*.conf`；按文件内容 SHA-256 去重导入，找到有效配置即自动连接。
 - **隧道远程管理**：默认监听隧道 IP `9090`，复用本机配置页，使用 WireGuard 配置中的任意 `[Peer]` `PresharedKey` 登录，带内存会话（12h 空闲过期）与 IP 失败限速（1 分钟 5 次锁 5 分钟）。

@@ -18,7 +18,7 @@ VPN 内其他 client 通过代理，以 Windows 本机网络作为出口访问�
 3. SOCKS5（RFC1928，只做 CONNECT，支持 ATYP 域名、IPv4、IPv6）加用户名密码认证（RFC1929）。默认端口 1080
 4. HTTP 代理：支持 CONNECT 和普通 http:// 请求转发，Basic 认证（Proxy-Authorization），默认端口 8080
 5. 两个代理都通过 tnet.ListenTCP 监听在隧道 IP 上。出站使用 `net.Dialer` 走 Windows 系统网络，域名在 Windows 侧解析
-6. 出站访问控制：默认拒绝 loopback、本机地址、link-local；支持配置允许/拒绝 CIDR 列表。域名解析后再检查 IP，防止绕过
+6. 出站访问控制：默认放行所有合法目标地址（含本机地址与 loopback），仅保留拒绝 CIDR 列表（`acl_deny`）。域名解析后再逐个检查 IP，并用通过检查的 IP 直连，防止通过域名解析或 IPv4-mapped IPv6 绕过拒绝列表
 7. 认证可选，默认关闭：用户名和密码都为空时不认证（SOCKS5 接受 NO AUTH，HTTP 代理不检查 Proxy-Authorization）；两者都填写时开启认证；只填一个时配置校验失败（"用户名和密码需同时填写或同时留空"）。任何地方都不自动生成密码。认证关闭时配置页显示醒目提示"当前未启用认证，VPN 内任何主机都可以使用此代理"；README 的安全提示写明默认不认证、对 VPN 内所有主机开放，建议配合访问控制规则或开启认证。已有配置文件里保存的账号密码照常使用
 8. 托盘菜单：状态（已连接/未连接、最近握手时间）、连接/断开、打开配置、开机自启（写 HKCU\...\Run，不需要管理员）、退出
 9. 配置页：wg 配置、代理端口与账号、ACL、运行状态（握手时间、收发字节、当前连接数）、最近日志
@@ -71,7 +71,7 @@ VPN 内其他 client 通过代理，以 Windows 本机网络作为出口访问�
 ## 验收
 - `go vet ./...`、`go test ./...` 通过
 - 交叉编译出 `dist/wiregress.exe`（windows/amd64），并且 `cmd/wiregress-cli` 能在 darwin 上编译
-- 集成测试：在同一进程里起两个 wireguard-go netstack 设备互为 peer（走 127.0.0.1 UDP），从对端 netstack 通过 SOCKS5 和 HTTP CONNECT 访问一个本地 httptest 服务器，验证认证成功和失败两种情况、不认证模式能连通，以及 ACL 拒绝 loopback 的情况（测试里通过配置显式放行 httptest 地址）
+- 集成测试：在同一进程里起两个 wireguard-go netstack 设备互为 peer（走 127.0.0.1 UDP），从对端 netstack 通过 SOCKS5 和 HTTP CONNECT 访问一个本地 httptest 服务器，验证默认放行下认证成功和失败两种情况、不认证模式能连通，以及把目标加入拒绝列表后被 SOCKS5/HTTP 拦截的情况
 - 集成测试 `TestEndToEnd` 含 console 子测试：通过 netstack 隧道连接 console 端口（底层是假串口），验证协商字节、双向数据、两个客户端共享会话；`./internal/console` 和 `./internal/service` 用 `-race` 跑一遍
 - 同目录配置和远程管理的测试：sidecar（优先级、跳过无效文件、哈希不变不覆盖、内容变化重导入、全部无效 Settings 不变、BOM/CRLF）；config 的 `remote_admin` 默认值、旧配置兼容和端口冲突；认证（任一 peer 的 PSK 登录、错误 PSK、第 6 次 429、锁定期内正确密码也 429、无 PSK 时 403、未登录 401、会话过期、PSK 变化后会话失效、Origin/Host 校验、本机模式仍需 token、state 不回显密钥）；`TestEndToEnd` 新增远程管理子测试，`internal/ui` 的 `TestRemoteAdminOverTunnel` 经隧道走完 未登录 401、登录、改 ACL、读回；`./internal/service` 和 `./internal/ui` 用 `-race` 跑一遍
 - HTTP 文件服务和 Telnet Shell 的测试：`internal/httpfiles`（GET/Range/HEAD、目录列表和 301、中文文件名、PUT 201/204、multipart 多文件、中断不留临时文件、409、只读 403、`../` 和 `%2e%2e/` 和符号链接逃逸、`.conf` 隐藏）、`internal/auth`、`internal/shell`（协商字节、PSK 登录成功和失败、3 次错误断开、与远程管理共用 Limiter、无 PSK、认证超时、NAWS 和 Resize、CR 转换、IAC 过滤、输出 0xFF 转义、最大会话数、空闲超时、进程退出、断开时 Kill、日志不含输入）、`internal/config`（默认值、旧配置兼容、各类端口冲突）、`internal/service`（经隧道和本机的 HTTP 上传下载、经隧道连 Shell、只改这两项不重连、关闭后拒绝连接、配置变化时旧会话收到提示）、`internal/ui`（`api/status` 字段、保存读回）；`httpfiles`、`shell`、`auth`、`service`、`ui` 用 `-race` 跑一遍

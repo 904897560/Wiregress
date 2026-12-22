@@ -121,7 +121,7 @@ func (s *Service) shellMove(old, set config.ShellSettings) (m move, change strin
 			s.shell = nil
 			s.setShellErr(nil)
 		}
-		return m, "Telnet Shell（关闭）", true
+		return m, "Telnet Shell (disabled)", true
 
 	case !old.Enabled || prev == nil: // 开启
 		var ne *shellEntry
@@ -137,7 +137,7 @@ func (s *Service) shellMove(old, set config.ShellSettings) (m move, change strin
 			}
 		}
 		m.commit = func() { s.shell = ne; s.setShellErr(nil) }
-		return m, fmt.Sprintf("Telnet Shell（开启，端口 %d）", set.Port), true
+		return m, fmt.Sprintf("Telnet Shell (enabled, port %d)", set.Port), true
 
 	case old.Port == set.Port: // 端口不变：保留监听器，换新 Server
 		m.commit = func() {
@@ -146,7 +146,7 @@ func (s *Service) shellMove(old, set config.ShellSettings) (m move, change strin
 			prev.set = set
 			s.setShellErr(nil)
 		}
-		return m, "Telnet Shell 设置", true
+		return m, "Telnet Shell settings", true
 	}
 
 	// 端口变化：新监听器打开成功后才关闭旧的。
@@ -167,5 +167,5 @@ func (s *Service) shellMove(old, set config.ShellSettings) (m move, change strin
 		s.shell = ne
 		s.setShellErr(nil)
 	}
-	return m, fmt.Sprintf("Telnet Shell 端口 %d→%d", old.Port, set.Port), true
+	return m, fmt.Sprintf("Telnet Shell port %d->%d", old.Port, set.Port), true
 }

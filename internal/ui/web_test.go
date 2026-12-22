@@ -141,7 +141,7 @@ func TestWebSaveMasksSecrets(t *testing.T) {
 		b, _ := json.Marshal(d)
 		return do(t, "POST", w.URL()+"api/save", "application/json", string(b), nil)
 	}
-	dto := settingsDTO{WGConfig: wg, SocksPort: 1081, HTTPPort: 8081, Username: "bob", Password: "pw", ACLAllow: "127.0.0.1\n\n# c", AutoConnect: true}
+	dto := settingsDTO{WGConfig: wg, SocksPort: 1081, HTTPPort: 8081, Username: "bob", Password: "pw", ACLDeny: "127.0.0.1\n\n# c", AutoConnect: true}
 	if code, body := save(dto); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
 	}
@@ -153,7 +153,7 @@ func TestWebSaveMasksSecrets(t *testing.T) {
 	}
 	var st struct{ Settings settingsDTO }
 	json.Unmarshal([]byte(body), &st)
-	if st.Settings.SocksPort != 1081 || st.Settings.Username != "bob" || st.Settings.ACLAllow != "127.0.0.1\n# c" { // 空行被丢弃，注释行保留
+	if st.Settings.SocksPort != 1081 || st.Settings.Username != "bob" || st.Settings.ACLDeny != "127.0.0.1\n# c" { // 空行被丢弃，注释行保留
 		t.Fatalf("settings: %+v", st.Settings)
 	}
 

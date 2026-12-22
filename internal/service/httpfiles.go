@@ -71,7 +71,7 @@ func (s *Service) httpTargetsLocked(listen []string, port int) ([]httpTarget, er
 			for _, ip := range s.cfg.ListenAddrs() {
 				ap := netip.AddrPortFrom(ip, uint16(port))
 				out = append(out, httpTarget{
-					key: "tunnel|" + ap.String(), desc: ap.String() + " (HTTP 文件)",
+					key: "tunnel|" + ap.String(), desc: ap.String() + " (HTTP Files)",
 					open: func() (net.Listener, error) {
 						l, err := tnet.ListenTCP(&net.TCPAddr{IP: ap.Addr().AsSlice(), Port: int(ap.Port())})
 						if err != nil {
@@ -85,7 +85,7 @@ func (s *Service) httpTargetsLocked(listen []string, port int) ([]httpTarget, er
 		}
 		ap := netip.AddrPortFrom(netip.MustParseAddr(n), uint16(port))
 		out = append(out, httpTarget{
-			key: "sys|" + ap.String(), desc: ap.String() + " (HTTP 文件)",
+			key: "sys|" + ap.String(), desc: ap.String() + " (HTTP Files)",
 			open: func() (net.Listener, error) {
 				l, err := net.Listen("tcp", ap.String())
 				if err != nil {
@@ -127,7 +127,7 @@ func (s *Service) serveHTTP(st *httpState, x *httpListener) {
 	go func() {
 		if err := st.hs.Serve(x.l); err != nil && !x.closed.Load() && !errors.Is(err, http.ErrServerClosed) {
 			s.setHTTPErr(err)
-			proxy.Logf(s.log, "HTTP 文件服务退出: %v", err)
+			proxy.Logf(s.log, "HTTP files service exited: %v", err)
 		}
 	}()
 }
@@ -181,7 +181,7 @@ func (s *Service) httpFilesMove(old, set *config.Settings) (m move, change strin
 			}
 			s.setHTTPErr(nil)
 		}
-		return m, "HTTP 文件服务（关闭）", true
+		return m, "HTTP files (disabled)", true
 	}
 
 	prev := s.httpf
@@ -201,7 +201,7 @@ func (s *Service) httpFilesMove(old, set *config.Settings) (m move, change strin
 			}
 		}
 		m.commit = func() { s.httpf = st; s.setHTTPErr(nil) }
-		return m, fmt.Sprintf("HTTP 文件服务（开启，端口 %d）", set.HTTPFiles.Port), true
+		return m, fmt.Sprintf("HTTP files (enabled, port %d)", set.HTTPFiles.Port), true
 	}
 
 	// 已开启，设置变化。
@@ -267,5 +267,5 @@ func (s *Service) httpFilesMove(old, set *config.Settings) (m move, change strin
 		prev.lns = keep
 		s.setHTTPErr(nil)
 	}
-	return m, "HTTP 文件服务设置", true
+	return m, "HTTP files settings", true
 }

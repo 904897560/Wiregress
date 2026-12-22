@@ -239,9 +239,9 @@ func warn(cfg *Config, warned map[string]bool, key string, known bool) {
 	}
 	warned[key] = true
 	if known {
-		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("已忽略 %s（用户态实现不需要）", key))
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("ignored %s (not needed in user-space mode)", key))
 	} else {
-		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("已忽略未知字段 %s", key))
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("ignored unknown field %s", key))
 	}
 }
 
