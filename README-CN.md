@@ -114,7 +114,7 @@ docker compose up -d
 ### GitHub Actions 自动构建与发布
 
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：推送或提交 PR 到 `main` 时自动运行，包含 `gofmt` 检查、`make test`（本机/Windows/Linux `go vet` + 全部测试）、`-race` 测试、配置页 JS 语法检查，以及 Windows 和 Linux 交叉编译验证。
-- [`.github/workflows/release.yml`](.github/workflows/release.yml)：推送 `v*` 标签时自动触发。会校验标签版本与 `VERSION` 一致，运行测试后执行 `make release` 构建 `wiregress-<版本>-windows-amd64.zip`、`wiregress-<版本>-linux-amd64.tar.gz` 与 `SHA256SUMS`，并自动创建/更新 GitHub Release（版本号带 `-` 时自动标为预发布）。
+- [`.github/workflows/release.yml`](.github/workflows/release.yml)：推送 `v*` 标签时自动触发。会校验标签版本与 `VERSION` 一致，运行测试后执行 `make release` 构建 `wiregress-<版本>-windows-amd64.zip`、`wiregress-<版本>-linux-amd64.tar.gz`、`docker-compose.yml` 与 `SHA256SUMS`，并自动创建/更新 GitHub Release（版本号带 `-` 时自动标为预发布）。
 - 华为云 SWR 镜像推送（可选）：在仓库 Settings → Secrets and variables → Actions 中配置 Secrets `SWR_USERNAME`、`SWR_PASSWORD`（以及可选 Variables `SWR_REGISTRY`、`SWR_IMAGE`）后，发版时会自动构建并推送 `linux/amd64` 镜像；未配置时自动跳过镜像推送步骤。
 
 ## 使用步骤

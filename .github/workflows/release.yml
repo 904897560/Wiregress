@@ -127,17 +127,18 @@ jobs:
         run: |
           zip_file="dist/wiregress-${VER}-windows-amd64.zip"
           tgz_file="dist/wiregress-${VER}-linux-amd64.tar.gz"
+          compose_file="dist/docker-compose.yml"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$zip_file" "$tgz_file" dist/SHA256SUMS --clobber
+            gh release upload "$TAG" "$zip_file" "$tgz_file" "$compose_file" dist/SHA256SUMS --clobber
             gh release edit "$TAG" --title "Wiregress ${VER}" --notes-file /tmp/release-notes.md
           else
             if [ "$PRERELEASE" = "true" ]; then
-              gh release create "$TAG" "$zip_file" "$tgz_file" dist/SHA256SUMS \
+              gh release create "$TAG" "$zip_file" "$tgz_file" "$compose_file" dist/SHA256SUMS \
                 --title "Wiregress ${VER}" \
                 --notes-file /tmp/release-notes.md \
                 --prerelease
             else
-              gh release create "$TAG" "$zip_file" "$tgz_file" dist/SHA256SUMS \
+              gh release create "$TAG" "$zip_file" "$tgz_file" "$compose_file" dist/SHA256SUMS \
                 --title "Wiregress ${VER}" \
                 --notes-file /tmp/release-notes.md \
                 --latest

@@ -6,7 +6,7 @@
 #   make linux    交叉编译 dist/wiregress-linux-amd64（linux/amd64 静态可执行文件）
 #   make docker   构建 linux/amd64 Docker 镜像 $(IMAGE)
 #   make test     go vet（本机 + windows + linux）和 go test
-#   make release  在 dist/ 下生成 Windows zip、Linux tar.gz 和 SHA256SUMS
+#   make release  在 dist/ 下生成 Windows zip、Linux tar.gz、docker-compose.yml 和 SHA256SUMS
 #
 # 版本号来自 VERSION 文件，commit 来自 git rev-parse --short HEAD（不在 git 仓库里时为空）。
 
@@ -52,12 +52,13 @@ linux:
 docker: linux
 	docker build --platform linux/amd64 -f Dockerfile -t $(IMAGE) .
 
-# 打包 Windows zip 和 Linux tar.gz；SHA256SUMS 记录两个归档的校验和。
+# 打包 Windows zip、Linux tar.gz 与 docker-compose.yml；SHA256SUMS 记录三者的校验和。
 release: build linux
 	sh scripts/third_party_licenses.sh dist/THIRD_PARTY_LICENSES.txt
 	cd dist && zip -q -j -FS $(RELEASE_ZIP) wiregress.exe wiregress-cli.exe ../README.md ../README-CN.md ../LICENSE ../NOTICE THIRD_PARTY_LICENSES.txt
 	tar -czf dist/$(RELEASE_LINUX_TGZ) -C $(CURDIR)/dist wiregress-linux-amd64 THIRD_PARTY_LICENSES.txt -C $(CURDIR) README.md README-CN.md LICENSE NOTICE docker-compose.yml
-	cd dist && $(SHA256) $(RELEASE_ZIP) $(RELEASE_LINUX_TGZ) > SHA256SUMS
+	cp docker-compose.yml dist/docker-compose.yml
+	cd dist && $(SHA256) $(RELEASE_ZIP) $(RELEASE_LINUX_TGZ) docker-compose.yml > SHA256SUMS
 
 test:
 	$(GO) vet ./...

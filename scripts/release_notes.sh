@@ -34,7 +34,7 @@ if [ -n "$swr_image" ]; then
 fi
 
 if [ -f dist/SHA256SUMS ]; then
-  printf '\n---\n下载 `wiregress-%s-windows-amd64.zip`（Windows）或 `wiregress-%s-linux-amd64.tar.gz`（Linux x86_64）。SHA256：\n```\n' "$ver" "$ver"
+  printf '\n---\n下载 `wiregress-%s-windows-amd64.zip`（Windows）、`wiregress-%s-linux-amd64.tar.gz`（Linux x86_64）或 `docker-compose.yml`（Docker Compose 部署）。SHA256：\n```\n' "$ver" "$ver"
   cat dist/SHA256SUMS
   printf '```\n'
 fi

@@ -114,7 +114,7 @@ The compose file uses `network_mode: host` so outbound proxy traffic follows the
 ### GitHub Actions CI & Release
 
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml): runs on pushes and pull requests to `main` — checks `gofmt`, runs `make test` (vet for host/Windows/Linux + unit/integration tests), `-race` tests, inline JS syntax check, and cross-compiles both Windows and Linux binaries.
-- [`.github/workflows/release.yml`](.github/workflows/release.yml): triggers on `v*` tags. It verifies that the tag matches `VERSION`, runs tests, builds `wiregress-<version>-windows-amd64.zip`, `wiregress-<version>-linux-amd64.tar.gz`, and `SHA256SUMS`, and publishes the GitHub Release (tags containing `-` are marked pre-release).
+- [`.github/workflows/release.yml`](.github/workflows/release.yml): triggers on `v*` tags. It verifies that the tag matches `VERSION`, runs tests, builds `wiregress-<version>-windows-amd64.zip`, `wiregress-<version>-linux-amd64.tar.gz`, `docker-compose.yml`, and `SHA256SUMS`, and publishes the GitHub Release (tags containing `-` are marked pre-release).
 - Optional Huawei Cloud SWR push: configure repository secrets `SWR_USERNAME` and `SWR_PASSWORD` (and optional variables `SWR_REGISTRY`, `SWR_IMAGE`) to also build and push the `linux/amd64` Docker image automatically on release. If unset, the Docker push step is skipped.
 
 ## Usage
