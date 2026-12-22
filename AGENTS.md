@@ -20,10 +20,10 @@
 - 多对话并行改动代码时优先使用 `git worktree`，各自独占 `work/<task>/`，不并发覆盖 `docs/STATUS.md`。
 
 ## 构建环境
-- 本机没有系统 Go，便携版 Go 1.27.5 和模块缓存都在项目内的 `.toolchain/`（已在 .gitignore 中忽略）。使用前在项目根目录执行 `source scripts/env.sh`。
-  如果 `.toolchain/` 丢失：从 https://go.dev/dl/ 下载 go1.27.5.darwin-arm64.tar.gz 解压到 `.toolchain/go`，或者改用 Homebrew 的 Go 并更新这一节。
-- 构建：`make`，产物是 `dist/wiregress.exe`（GUI）和 `dist/wiregress-cli.exe`。首次生成 syso 需要联网（go-winres）。
-- 验收：`go vet ./...`、`GOOS=windows CGO_ENABLED=0 go vet ./...`、`go test -count=1 ./...` 全部通过。
+- 本机不再保留 `.toolchain/` 便携 Go 和 `dist/` 本地构建产物，后续构建、测试与发布均由 GitHub Actions 云端执行：
+  - CI（`.github/workflows/ci.yml`）：推送或提 PR 到 `main` 时自动执行 `gofmt`、`make test`、`-race` 测试、前端 JS 语法检查与 Windows/Linux 交叉编译。
+  - Release（`.github/workflows/release.yml`）：推送 `v*` 标签后自动校验 `VERSION`、运行测试、执行 `make release` 发布 GitHub Release（含 Windows zip、Linux tar.gz、`docker-compose.yml`、`SHA256SUMS`）并推送华为云 SWR 镜像。
+- 如后续需要在本机临时调试 Go 代码，可按需安装系统 Go（`brew install go`）后再运行 `make test` / `make`。
 
 ## 现状
 - 最新进度、已发布版本与未验证项以 `docs/STATUS.md` 为准（当前已发布 `v0.5.2`，Windows 专有部分仍待真机实测）。

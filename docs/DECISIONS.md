@@ -6,7 +6,7 @@
 |---|---|---|---|
 | D01 | 技术栈与无驱动路线 | Go + `wireguard-go` + gVisor `netstack`，`CGO_ENABLED=0` 交叉编译 Windows GUI；不装 wintun、不需要管理员权限、不改系统路由。 | [SPEC.md](../SPEC.md) |
 | D02 | 协作开发流程 | 需求与变更先写 `docs/CHANGE-*.md`，交给 Claude Code 实现，再由 Codex 独立复核测试与代码后提交。 | [AGENTS.md](../AGENTS.md) |
-| D03 | 工具链隔离 | 便携版 Go 1.27.5 与缓存放在项目内 `.toolchain/`（`.gitignore` 忽略），通过 `source scripts/env.sh` 启用，不污染系统环境。 | `3e03c3f` |
+| D03 | 构建与发布方式 | 早期使用项目内 `.toolchain/` 便携 Go 本机构建（`3e03c3f`）；自 `v0.5.2` 起切换为 GitHub Actions 云端 CI/Release（含华为云 SWR 推送），已清理本机 `.toolchain/`、`dist/` 与 `scripts/env.sh`。 | `3e03c3f`, `9cef5a5` |
 | D04 | 命名与许可证 | 项目定名 `Wiregress`（避开已有 `wgproxy`/`wiregate` 及 WireGuard 商标）；开源许可证采用 `Apache-2.0`，发布包附带 `LICENSE`、`NOTICE`、`THIRD_PARTY_LICENSES.txt`。 | `0388741`, `eb17b65`, `60d640f` |
 | D05 | 文档语言 | 仓库根目录 `README.md` 默认英文，中文版为 `README-CN.md`，顶部互相链接；界面文案仍为中文，英文文档括注中文原文。 | `34ba6d4` |
 | D06 | 代理认证默认关闭 | 代理用户名与密码默认留空（不认证，不自动生成密码）；必须同时填写或同时留空。 | [docs/CHANGE-auth-optional.md](CHANGE-auth-optional.md) |

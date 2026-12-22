@@ -29,6 +29,6 @@
 - `dist/`：构建与发布产物（已加入 `.gitignore`，不入库）。
 
 ## 构建与发布
-- 便携版 Go 1.27.5 与模块缓存位于 `.toolchain/`（已忽略），使用前执行 `source scripts/env.sh`。
-- 常用命令：`make` 构建 `dist/wiregress.exe` 与 `dist/wiregress-cli.exe`；`make release` 生成发布 zip、`THIRD_PARTY_LICENSES.txt` 与 `SHA256SUMS`。
-- 验收基线：`go vet ./...`、`GOOS=windows CGO_ENABLED=0 go vet ./...`、`go test -count=1 ./...`、`gofmt -l` 无输出、配置页 JS 通过 `node --check`。
+- 云端构建与发布：由 GitHub Actions 执行（`.github/workflows/ci.yml` 负责推送/PR 检查，`.github/workflows/release.yml` 负责 `v*` 标签自动构建、发布 GitHub Release 与推送华为云 SWR 镜像）；本机不再保留 `.toolchain/` 与 `dist/`。
+- 构建目标（在有 Go 环境的 Runner/本机上）：`make` 构建 Windows 产物、`make linux` 构建 Linux 产物、`make release` 生成 Windows zip、Linux tar.gz、`docker-compose.yml` 与 `SHA256SUMS`。
+- 验收基线：`make test`（本机/Windows/Linux `go vet` + 全量 `go test`）、`-race` 测试、`gofmt -l` 无输出、配置页 JS 通过 `node --check`。

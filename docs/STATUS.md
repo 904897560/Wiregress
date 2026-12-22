@@ -21,6 +21,7 @@
 - 配置页前端脚本已通过 `node --check`。
 - 图标在 Figma 中已改为 224 圆角裁剪导出，透明背景无白边。
 - 已配置 GitHub Actions：`.github/workflows/ci.yml`（推送/PR 到 `main` 时执行格式化、vet、测试、race、JS 语法检查与双平台交叉编译）与 `.github/workflows/release.yml`（推送 `v*` 标签时自动测试、打包 Windows/Linux 发布归档并发布 GitHub Release，配置 `SWR_USERNAME`/`SWR_PASSWORD` Secret 后可自动推送华为云 SWR 镜像）。
+- `v0.5.2` 云端 CI 与 Release 首次全流程实跑通过（含 `docker-compose.yml` 附件与华为云 SWR 镜像自动推送）；本机 `.toolchain/` 与 `dist/` 已清理移入废纸篓。
 
 ## 未验证项与已知风险
 - **Windows 真机尚未完整实测**：以下 Windows 专有能力目前仅通过交叉编译与 `go vet`，需要真机验证：
