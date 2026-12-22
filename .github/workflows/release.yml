@@ -1,0 +1,145 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve and verify version
+        id: meta
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          ver="${tag#v}"
+          file_ver="$(tr -d ' \t\r\n' < VERSION)"
+          if [ "$ver" != "$file_ver" ]; then
+            echo "Tag version ($ver) does not match VERSION file ($file_ver)" >&2
+            exit 1
+          fi
+          prerelease="false"
+          case "$ver" in
+            *-*) prerelease="true" ;;
+          esac
+          {
+            echo "tag=$tag"
+            echo "version=$ver"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Vet and test
+        run: |
+          make test
+          python3 -c "import re; s=open('internal/ui/index.html',encoding='utf-8').read(); open('/tmp/page.js','w').write('\n'.join(re.findall(r'<script[^>]*>(.*?)</script>',s,re.S)))"
+          node --check /tmp/page.js
+
+      - name: Build Windows and Linux release archives
+        run: |
+          make release
+          ./dist/wiregress-linux-amd64 -version
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Check Huawei Cloud SWR credentials
+        id: swr
+        env:
+          SWR_USERNAME: ${{ secrets.SWR_USERNAME }}
+          SWR_PASSWORD: ${{ secrets.SWR_PASSWORD }}
+          SWR_REGISTRY_VAR: ${{ vars.SWR_REGISTRY }}
+          SWR_IMAGE_VAR: ${{ vars.SWR_IMAGE }}
+        run: |
+          registry="${SWR_REGISTRY_VAR:-swr.cn-north-4.myhuaweicloud.com}"
+          image="${SWR_IMAGE_VAR:-${registry}/infrawaves/wiregress}"
+          if [ -n "$SWR_USERNAME" ] && [ -n "$SWR_PASSWORD" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SWR_USERNAME / SWR_PASSWORD not configured; skipping Docker push."
+          fi
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "${image}:${{ steps.meta.outputs.version }}"
+            if [ "${{ steps.meta.outputs.prerelease }}" = "false" ]; then
+              echo "${image}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        if: steps.swr.outputs.enabled == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Huawei Cloud SWR
+        if: steps.swr.outputs.enabled == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ steps.swr.outputs.registry }}
+          username: ${{ secrets.SWR_USERNAME }}
+          password: ${{ secrets.SWR_PASSWORD }}
+
+      - name: Build and push linux/amd64 Docker image
+        if: steps.swr.outputs.enabled == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.swr.outputs.tags }}
+
+      - name: Generate release notes
+        run: |
+          swr_image=""
+          include_latest="false"
+          if [ "${{ steps.swr.outputs.enabled }}" = "true" ]; then
+            swr_image="${{ steps.swr.outputs.image }}"
+            if [ "${{ steps.meta.outputs.prerelease }}" = "false" ]; then
+              include_latest="true"
+            fi
+          fi
+          sh scripts/release_notes.sh "${{ steps.meta.outputs.version }}" "$swr_image" "$include_latest" > /tmp/release-notes.md
+          cat /tmp/release-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          zip_file="dist/wiregress-${VER}-windows-amd64.zip"
+          tgz_file="dist/wiregress-${VER}-linux-amd64.tar.gz"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$zip_file" "$tgz_file" dist/SHA256SUMS --clobber
+            gh release edit "$TAG" --title "Wiregress ${VER}" --notes-file /tmp/release-notes.md
+          else
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release create "$TAG" "$zip_file" "$tgz_file" dist/SHA256SUMS \
+                --title "Wiregress ${VER}" \
+                --notes-file /tmp/release-notes.md \
+                --prerelease
+            else
+              gh release create "$TAG" "$zip_file" "$tgz_file" dist/SHA256SUMS \
+                --title "Wiregress ${VER}" \
+                --notes-file /tmp/release-notes.md \
+                --latest
+            fi
+          fi

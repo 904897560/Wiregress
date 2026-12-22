@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then
+            echo "Files not formatted with gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet and test
+        run: make test
+
+      - name: Race tests
+        run: go test -race -count=1 ./internal/acl ./internal/auth ./internal/config ./internal/console ./internal/ftpd ./internal/httpfiles ./internal/shell ./internal/ui
+
+      - name: Check inline JS syntax
+        run: |
+          python3 -c "import re; s=open('internal/ui/index.html',encoding='utf-8').read(); open('/tmp/page.js','w').write('\n'.join(re.findall(r'<script[^>]*>(.*?)</script>',s,re.S)))"
+          node --check /tmp/page.js
+
+      - name: Cross-compile Windows and Linux binaries
+        run: |
+          make build linux
+          ./dist/wiregress-linux-amd64 -version
+          file dist/wiregress.exe dist/wiregress-cli.exe dist/wiregress-linux-amd64

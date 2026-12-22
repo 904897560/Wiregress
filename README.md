@@ -32,7 +32,7 @@ Both the VPN client and Wiregress connect **out** to the relay server, so the si
 
 ## Download
 
-Download `wiregress-<version>-windows-amd64.zip` (Windows) or `wiregress-<version>-linux-amd64.tar.gz` (Linux x86_64 CLI + `docker-compose.yml`) from [Releases](https://github.com/904897560/Wiregress/releases). For Windows, unzip and run `wiregress.exe` — no installation or administrator rights needed. For Linux Docker deployments, pull `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.1` (or `:latest`) and use [docker-compose.yml](docker-compose.yml). The current version is 0.5.1. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
+Download `wiregress-<version>-windows-amd64.zip` (Windows) or `wiregress-<version>-linux-amd64.tar.gz` (Linux x86_64 CLI + `docker-compose.yml`) from [Releases](https://github.com/904897560/Wiregress/releases). For Windows, unzip and run `wiregress.exe` — no installation or administrator rights needed. For Linux Docker deployments, pull `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.2` (or `:latest`) and use [docker-compose.yml](docker-compose.yml). The current version is 0.5.2. The tray, autostart and other Windows features have not been tested thoroughly on real Windows machines yet. Issues are welcome.
 
 ## Typical scenario: a second-line engineer accessing an on-site management network remotely
 
@@ -103,13 +103,19 @@ go test ./...
 
 ### Docker (Linux x86_64)
 
-A public `linux/amd64` container image is published at `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.1` (also tagged `:latest`). Place your `wiregress.conf` next to [docker-compose.yml](docker-compose.yml) and start it with:
+A public `linux/amd64` container image is published at `swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.2` (also tagged `:latest`). Place your `wiregress.conf` next to [docker-compose.yml](docker-compose.yml) and start it with:
 
 ```sh
 docker compose up -d
 ```
 
 The compose file uses `network_mode: host` so outbound proxy traffic follows the host routes and optional FTP/HTTP file servers can bind directly to host NIC addresses. On Linux, `config.json` stores secrets with the `plain:` (base64, not encrypted) prefix, and Telnet Shell is unavailable (Windows ConPTY only).
+
+### GitHub Actions CI & Release
+
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml): runs on pushes and pull requests to `main` — checks `gofmt`, runs `make test` (vet for host/Windows/Linux + unit/integration tests), `-race` tests, inline JS syntax check, and cross-compiles both Windows and Linux binaries.
+- [`.github/workflows/release.yml`](.github/workflows/release.yml): triggers on `v*` tags. It verifies that the tag matches `VERSION`, runs tests, builds `wiregress-<version>-windows-amd64.zip`, `wiregress-<version>-linux-amd64.tar.gz`, and `SHA256SUMS`, and publishes the GitHub Release (tags containing `-` are marked pre-release).
+- Optional Huawei Cloud SWR push: configure repository secrets `SWR_USERNAME` and `SWR_PASSWORD` (and optional variables `SWR_REGISTRY`, `SWR_IMAGE`) to also build and push the `linux/amd64` Docker image automatically on release. If unset, the Docker push step is skipped.
 
 ## Usage
 

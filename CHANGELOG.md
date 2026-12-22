@@ -2,6 +2,17 @@
 
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.2] - 2026-12-22
+
+### 新增
+
+- GitHub Actions CI（`.github/workflows/ci.yml`）：推送或提交 PR 到 `main` 时自动执行 `gofmt` 检查、`make test`（本机/Windows/Linux `go vet` 与全量测试）、`-race` 测试、配置页 JS 语法检查以及 Windows/Linux 交叉编译验证。
+- GitHub Actions 自动发版（`.github/workflows/release.yml`）与发布说明脚本（`scripts/release_notes.sh`）：推送 `v*` 标签后由云端自动校验版本、运行测试、打包 Windows zip 与 Linux tar.gz 并发布 GitHub Release，同时自动构建并推送 `linux/amd64` 镜像至华为云 SWR。
+
+### 修复
+
+- `Makefile` 兼容 Linux GitHub Runner：`SHA256` 自动选用 `sha256sum` 或 `shasum -a 256`；`tar` 归档改用 `$(CURDIR)` 兼容 GNU `tar`；Windows 四段版本号自动剔除预发布后缀。
+
 ## [0.5.1] - 2026-12-21
 
 ### 新增

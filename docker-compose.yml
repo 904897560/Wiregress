@@ -1,6 +1,6 @@
 services:
   wiregress:
-    image: swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.1
+    image: swr.cn-north-4.myhuaweicloud.com/infrawaves/wiregress:0.5.2
     container_name: wiregress
     platform: linux/amd64
     restart: unless-stopped
